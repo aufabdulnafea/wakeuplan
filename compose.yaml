@@ -1,0 +1,14 @@
+services:
+  wakeuplan:
+    build: .
+    # Host networking is required: magic packets are LAN broadcasts, and the scan reads the host's ARP table.
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: Europe/Berlin # schedules run in this time zone
+    command: ["-data", "/data/wakeuplan.json", "-listen", "127.0.0.1:8080"]
+    volumes:
+      - ./data:/data
