@@ -334,7 +334,7 @@ func (s *server) account(w http.ResponseWriter, r *http.Request, u *User) {
 			s.totpSetup(&p, newTOTPSecret())
 		}
 		p.Flash = map[string]string{"password": "Password changed.", "2fa-off": "Two-factor authentication is off.", "logout-all": "Logged out everywhere else.", "email": "Email address saved.",
-			"revoke": "Logged out the selected sessions.", "unlink": "Sign-in unlinked.", "linked": "Sign-in linked. You can now log in with it."}[r.URL.Query().Get("ok")]
+			"revoke": "Logged out the selected sessions.", "unlink": "Sign-in unlinked.", "token-revoke": "API token revoked.", "linked": "Sign-in linked. You can now log in with it."}[r.URL.Query().Get("ok")]
 		s.render(w, r, http.StatusOK, "account", p)
 		return
 	}
@@ -405,6 +405,35 @@ func (s *server) account(w http.ResponseWriter, r *http.Request, u *User) {
 			return
 		}
 		done = "revoke"
+	case "token-new": // a token outlives sessions, so making one needs the password
+		name := strings.TrimSpace(r.FormValue("token_name"))
+		if err = current(); err == nil && (name == "" || len(name) > 40) {
+			err = errors.New("Give the token a name of up to 40 characters, like Home Assistant.")
+		}
+		if err == nil {
+			secret := "wul_" + newToken()
+			err = s.st.editUser(u.Name, func(x *User) error {
+				if len(x.Tokens) >= 20 {
+					return errors.New("You have 20 tokens. Revoke one first.")
+				}
+				x.Tokens = append(x.Tokens, Token{ID: newToken()[:8], Hash: hashToken(secret), Name: name, Created: time.Now()})
+				p.User.Tokens = x.Tokens
+				return nil
+			})
+			if err == nil { // show the token once, instead of redirecting
+				s.st.logEvent(u.Name, "Created API token "+name, false)
+				p.NewToken, p.Flash = secret, "Token created. Copy it now: it isn't shown again."
+				p.AppURL = s.baseURL(r)
+				s.render(w, r, http.StatusOK, "account", p)
+				return
+			}
+		}
+	case "token-revoke": // only takes access away, so it needs no password
+		err = s.st.editUser(u.Name, func(x *User) error {
+			x.Tokens = slices.DeleteFunc(x.Tokens, func(t Token) bool { return t.ID == r.FormValue("id") })
+			return nil
+		})
+		done = "token-revoke"
 	case "unlink":
 		err = s.st.editUser(u.Name, func(x *User) error {
 			x.Links = slices.DeleteFunc(x.Links, func(l Link) bool { return l.Provider == r.FormValue("provider") })

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,13 @@ func TestValidate(t *testing.T) {
 		func(d *Device) string { d.WakeCron = "every day"; return "" },
 		func(d *Device) string { d.ShutdownCron = "0 23 * * *"; return "" }, // no SSH user
 		func(d *Device) string { return "70000" },
+		func(d *Device) string { d.Ports = []int{0}; return "" },
+		func(d *Device) string { d.Ports = []int{70000}; return "" },
+		func(d *Device) string { d.Ports = make([]int, 17); return "" },
+		func(d *Device) string { d.URL = "javascript:alert(1)"; return "" },
+		func(d *Device) string { d.URL = "https://"; return "" },
+		func(d *Device) string { d.RebootCmd = suggestReboot; return "" }, // no SSH user
+		func(d *Device) string { d.SSHUser = "u"; d.SleepCmd = "a\nb"; return "" },
 	} {
 		d := ok
 		port := bad(&d)
@@ -126,6 +134,101 @@ func (c *client) do(method, path string, form url.Values, hdr ...string) *http.R
 		c.jar[ck.Name] = ck
 	}
 	return res
+}
+
+func TestPortsAndKeyLine(t *testing.T) {
+	d := Device{Name: "PC", IP: "192.168.1.5", MAC: "3c:7c:3f:12:ab:cd", Ports: []int{8006, 22, 8006}, URL: "https://pve.lan:8006"}
+	if err := validate(&d, ""); err != nil || len(d.Ports) != 2 || d.Ports[0] != 22 {
+		t.Fatal(err, d.Ports)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	open := l.Addr().(*net.TCPAddr).Port
+	l2, _ := net.Listen("tcp", "127.0.0.1:0")
+	closed := l2.Addr().(*net.TCPAddr).Port
+	l2.Close()
+	if got := openPorts(t.Context(), "127.0.0.1", []int{closed, open}, time.Second); len(got) != 1 || got[0] != open {
+		t.Fatal(got)
+	}
+	st, err := openStore(filepath.Join(t.TempDir(), "d.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := keyLine(st.signer.PublicKey())
+	if !strings.HasPrefix(line, `restrict,command="case $SSH_ORIGINAL_COMMAND in sudo\ shutdown\ -h\ now|sudo\ shutdown\ -r\ now|sudo\ systemctl\ suspend)`) ||
+		strings.Contains(line, "'") || !strings.HasSuffix(line, " wakeuplan") {
+		t.Fatal(line)
+	}
+}
+
+func TestAccessAndAPI(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "d.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(newServer(st, false, "setup123"))
+	defer srv.Close()
+	want := func(res *http.Response, code int) string {
+		t.Helper()
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != code {
+			t.Fatalf("%s %s: got %d, want %d: %s", res.Request.Method, res.Request.URL.Path, res.StatusCode, code, b)
+		}
+		return string(b)
+	}
+	c := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+	want(c.do("POST", "/setup", url.Values{"code": {"setup123"}, "username": {"admin"}, "email": {"admin@example.com"}, "password": {"correct horse"}, "password2": {"correct horse"}}), 303)
+	// Broadcast to loopback, so the tests send no packets onto the LAN.
+	st.edit(func() error {
+		st.Devices = []Device{{ID: "aaa", Name: "Alpha", IP: "127.0.0.1", MAC: "aa:bb:cc:dd:ee:01", Broadcast: "127.0.0.1"},
+			{ID: "bbb", Name: "Bravo", IP: "127.0.0.1", MAC: "aa:bb:cc:dd:ee:02", Broadcast: "127.0.0.1"}}
+		return nil
+	})
+	want(c.do("POST", "/settings", url.Values{"action": {"add"}, "name": {"bob"}, "email": {"bob@example.com"}, "password": {"bobs password"}, "password2": {"bobs password"}}), 200)
+	want(c.do("POST", "/settings", url.Values{"action": {"access"}, "name": {"bob"}, "limited": {"1"}, "dev": {"aaa", "nope"}}), 200)
+	if u := st.Users[1]; !u.Limited || len(u.Devices) != 1 || u.Devices[0] != "aaa" {
+		t.Fatal(u.Limited, u.Devices)
+	}
+
+	b := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+	want(b.do("POST", "/login", url.Values{"username": {"bob"}, "password": {"bobs password"}}), 303)
+	if g := want(b.do("GET", "/devices", nil), 200); !strings.Contains(g, "Alpha") || strings.Contains(g, "Bravo") {
+		t.Fatal("bob sees the wrong devices:", g)
+	}
+	res := b.do("POST", "/devices/bbb/wake", nil, "HX-Request", "true")
+	if want(res, 204); !strings.Contains(res.Header.Get("HX-Trigger"), "gone") {
+		t.Fatal(res.Header.Get("HX-Trigger"))
+	}
+
+	// A token needs the password, and is shown once.
+	want(b.do("POST", "/account", url.Values{"action": {"token-new"}, "token_name": {"HA"}, "current": {"wrong"}}), 400)
+	tok := regexp.MustCompile(`wul_[0-9a-f]{48}`).FindString(want(b.do("POST", "/account", url.Values{"action": {"token-new"}, "token_name": {"HA"}, "current": {"bobs password"}}), 200))
+	if tok == "" {
+		t.Fatal("no token shown")
+	}
+	api := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+	bearer := []string{"Authorization", "Bearer " + tok}
+	var devs []apiDevice
+	if err := json.Unmarshal([]byte(want(api.do("GET", "/api/devices", nil, bearer...), 200)), &devs); err != nil || len(devs) != 1 || devs[0].ID != "aaa" {
+		t.Fatal(err, devs)
+	}
+	want(api.do("POST", "/api/devices/aaa/wake", nil, bearer...), 200)
+	want(api.do("POST", "/api/devices/bbb/wake", nil, bearer...), 404)
+	want(api.do("POST", "/api/devices/aaa/reboot", nil, bearer...), 400) // no SSH user
+	want(api.do("GET", "/settings", nil, bearer...), 303)                // a token is no session
+	want(api.do("GET", "/api/devices", nil, "Authorization", "Bearer wul_nope"), 401)
+
+	want(b.do("POST", "/account", url.Values{"action": {"token-revoke"}, "id": {st.Users[1].Tokens[0].ID}}), 303)
+	want(api.do("GET", "/api/devices", nil, bearer...), 401)
+
+	// Deleting a device takes it off limited users' lists.
+	want(c.do("POST", "/devices/aaa", url.Values{"action": {"delete"}}, "HX-Request", "true"), 204)
+	if len(st.Users[1].Devices) != 0 || !st.Users[1].Limited {
+		t.Fatal(st.Users[1])
+	}
 }
 
 func TestFlows(t *testing.T) {
@@ -202,6 +305,10 @@ func TestFlows(t *testing.T) {
 	// Security headers are on every response.
 	if csp := c.do("GET", "/login", nil).Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
 		t.Fatal(csp)
+	}
+	// The inline theme script must reach the page unescaped, or its CSP hash won't match and it is blocked.
+	if b, _ := io.ReadAll(c.do("GET", "/login", nil).Body); !strings.Contains(string(b), "<script>"+themeJS+"</script>") {
+		t.Fatal("inline theme script altered by the template")
 	}
 
 	// The PWA manifest is public and every icon it lists is served.
@@ -423,6 +530,15 @@ func TestSessionsAndOAuth(t *testing.T) {
 	if len(st.Providers) != 2 || st.Providers[1].TokenURL != prov.URL+"/token" || st.Providers[1].Scopes != "openid email profile" {
 		t.Fatal(st.Providers)
 	}
+	// adding a name that exists is refused; editing keeps the secret when the field is empty
+	a.do("POST", "/settings", url.Values{"action": {"provider"}, "pname": {"Corp SSO"}, "client_id": {"other"}, "secret": {"x"}, "issuer": {prov.URL}})
+	a.do("POST", "/settings", url.Values{"action": {"provider"}, "edit": {"1"}, "pname": {"Corp SSO"}, "client_id": {"cid2"}, "issuer": {prov.URL}})
+	if len(st.Providers) != 2 || st.Providers[1].ClientID != "cid2" || st.Providers[1].Secret != "shh" {
+		t.Fatal(st.Providers)
+	}
+	if b, _ := io.ReadAll(a.do("GET", "/settings", nil).Body); !strings.Contains(string(b), "Save Corp SSO") || !strings.Contains(string(b), "Add provider") {
+		t.Fatal(b)
+	}
 	// flow runs the browser's side: start, then the provider's redirect back with code.
 	flow := func(c *client, start, code string) *http.Response {
 		res := c.do("GET", start, nil)
@@ -458,5 +574,29 @@ func TestSessionsAndOAuth(t *testing.T) {
 	a.do("POST", "/settings", url.Values{"action": {"provider-delete"}, "id": {"git-hub"}})
 	if len(st.Providers) != 1 || len(st.Users[0].Links) != 0 {
 		t.Fatal(st.Providers, st.Users[0].Links)
+	}
+}
+
+func TestClaim(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "d.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.claim("a", "shutdown"); !ok {
+		t.Fatal("first claim refused")
+	}
+	if busy, ok := st.claim("a", "wake"); ok || busy != "shutdown" {
+		t.Fatalf("second claim: %q %v", busy, ok)
+	}
+	if _, ok := st.claim("b", "wake"); !ok {
+		t.Fatal("another device is not busy")
+	}
+	st.setPending("a", "", 0) // a failed action frees the device
+	if _, ok := st.claim("a", "wake"); !ok {
+		t.Fatal("claim after clear refused")
+	}
+	st.setPending("a", "wake", -time.Second) // an expired wait frees it too
+	if _, ok := st.claim("a", "sleep"); !ok {
+		t.Fatal("claim after expiry refused")
 	}
 }

@@ -66,8 +66,8 @@ func httpURL(v string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
-// saveProvider checks a provider from the settings form and adds it, or updates the one with the same name.
-func (s *server) saveProvider(p Provider) error {
+// saveProvider checks a provider from the settings form and adds it, or with edit updates the one with the same name.
+func (s *server) saveProvider(p Provider, edit bool) error {
 	p.ID = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(p.Name), "-"), "-")
 	switch {
 	case p.ID == "" || len(p.Name) > 40:
@@ -89,7 +89,12 @@ func (s *server) saveProvider(p Provider) error {
 	}
 	return s.st.edit(func() error {
 		i := slices.IndexFunc(s.st.Providers, func(x Provider) bool { return x.ID == p.ID })
-		if i < 0 {
+		switch {
+		case i >= 0 && !edit:
+			return fmt.Errorf("There's already a provider named %s. Edit it in the list instead.", s.st.Providers[i].Name)
+		case i < 0 && edit:
+			return errors.New("That provider no longer exists.")
+		case i < 0:
 			if p.Secret == "" {
 				return errors.New("Enter the client secret the provider gave you.")
 			}

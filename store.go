@@ -29,6 +29,9 @@ type User struct {
 	Gen          int       `json:",omitempty"` // bumped on a 2FA reset by an admin: ends every session
 	Sessions     []Session `json:",omitempty"` // logged-in browsers; a cookie works only while its session is listed
 	Links        []Link    `json:",omitempty"` // sign-in provider accounts that log in as this user
+	Limited      bool      `json:",omitempty"` // a non-admin who may use only Devices (not every device)
+	Devices      []string  `json:",omitempty"` // device IDs, when Limited
+	Tokens       []Token   `json:",omitempty"` // API tokens
 	Cur          string    `json:"-"`          // the request's own session ID, set by server.user
 }
 
@@ -38,6 +41,18 @@ type Session struct {
 	Seen      time.Time
 	IP, Agent string
 }
+
+// Token lets scripts use the API as its user, until revoked.
+type Token struct {
+	ID      string // short, to revoke it by
+	Hash    string // sha256 of the secret
+	Name    string
+	Created time.Time
+	Used    time.Time `json:",omitempty"`
+}
+
+// Can says whether u may see and use the device.
+func (u User) Can(id string) bool { return u.Admin || !u.Limited || slices.Contains(u.Devices, id) }
 
 type Link struct {
 	Provider string // Provider.ID
@@ -54,9 +69,13 @@ type Device struct {
 	SSHUser      string `json:",omitempty"` // empty = no shutdown
 	SSHPort      int    `json:",omitempty"`
 	ShutdownCmd  string `json:",omitempty"`
+	RebootCmd    string `json:",omitempty"` // empty = no restart button
+	SleepCmd     string `json:",omitempty"` // empty = no sleep button
 	HostKey      string `json:",omitempty"` // pinned on the first shutdown (trust on first use)
 	WakeCron     string `json:",omitempty"`
 	ShutdownCron string `json:",omitempty"`
+	Ports        []int  `json:",omitempty"` // service ports shown open or closed on the card
+	URL          string `json:",omitempty"` // the device's web page, linked from its name
 }
 
 type Event struct {
@@ -80,8 +99,11 @@ type Data struct {
 type status struct {
 	Known, Up bool
 	Seen      time.Time
-	Pending   string // "wake" or "shutdown" while we wait for the device to follow
+	Pending   string // "wake", "shutdown", "reboot" or "sleep" while we wait for the device to follow
 	Until     time.Time
+	WentDown  bool  // seen down since Pending was set: a restart is done once it is back up
+	Misses    int   // failed probes in a row; it takes two to call a device down, so one lost packet doesn't flap it
+	Open      []int // which of the device's Ports answered
 }
 
 type store struct {
@@ -213,9 +235,47 @@ func (s *store) setEmail(name, addr string) error {
 func (s *store) setPending(id, what string, d time.Duration) {
 	s.mu.Lock()
 	st := s.status[id]
-	st.Pending, st.Until = what, time.Now().Add(d)
+	st.Pending, st.Until, st.WentDown = what, time.Now().Add(d), false
 	s.status[id] = st
 	s.mu.Unlock()
+}
+
+// claim marks device id as busy with what, unless it already is: one power action at a time.
+// The SSH call can take 25 seconds, so the claim outlives it; setPending then sets the real wait.
+func (s *store) claim(id, what string) (busy string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.status[id]
+	if st.Pending != "" && time.Now().Before(st.Until) {
+		return st.Pending, false
+	}
+	st.Pending, st.Until, st.WentDown = what, time.Now().Add(30*time.Second), false
+	s.status[id] = st
+	return "", true
+}
+
+// tokenUser finds the user an API token belongs to, and the token's name.
+func (s *store) tokenUser(secret string) (*User, string) {
+	if secret == "" {
+		return nil, ""
+	}
+	h := hashToken(secret)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Users {
+		for j, t := range s.Users[i].Tokens {
+			if t.Hash != h {
+				continue
+			}
+			if time.Since(t.Used) > time.Minute { // saved at most once a minute, not on every call
+				s.Users[i].Tokens[j].Used = time.Now()
+				s.save()
+			}
+			u := s.Users[i]
+			return &u, t.Name
+		}
+	}
+	return nil, ""
 }
 
 func newToken() string {

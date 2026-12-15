@@ -1,5 +1,4 @@
-// Theme: system (default), light or dark, kept in localStorage. Runs in <head> so the page never flashes.
-const themes = ['system', 'light', 'dark'];
+// Theme: system (default), light or dark, kept in localStorage. The inline script in <head> (themeJS in web.go) applies it before first paint.
 function setTheme(t) {
   if (t === 'system') { delete document.documentElement.dataset.theme; localStorage.removeItem('theme'); } else { document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); }
   document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-checked', b.dataset.themeSet === t));
@@ -9,7 +8,6 @@ function setTheme(t) {
     m.content = t === 'system' ? m.dataset.own : t === 'dark' ? '#0e0f11' : '#f7f7f8';
   });
 }
-setTheme(themes.includes(localStorage.getItem('theme')) ? localStorage.getItem('theme') : 'system');
 document.addEventListener('DOMContentLoaded', () => {
   setTheme(document.documentElement.dataset.theme || 'system');
   document.querySelectorAll('dialog[data-open]').forEach((d) => d.showModal()); // server-rendered popups, e.g. two-factor setup
@@ -107,6 +105,14 @@ document.addEventListener('close', (e) => {
   if (e.target.id === 'modal') document.getElementById('modal-body').replaceChildren();
 }, true);
 
+// The grid polls every 2 seconds; sending back the version it shows lets the server answer "unchanged".
+document.addEventListener('htmx:configRequest', (e) => {
+  if (e.detail.elt.id === 'grid' && e.detail.elt.dataset.v) e.detail.headers['X-Grid'] = e.detail.elt.dataset.v;
+});
+document.addEventListener('htmx:afterRequest', (e) => {
+  const v = e.detail.elt.id === 'grid' && e.detail.successful && e.detail.xhr.getResponseHeader('X-Grid');
+  if (v) e.detail.elt.dataset.v = v;
+});
 // Don't replace the device grid while a confirm is open or the tab is hidden.
 document.addEventListener('htmx:beforeRequest', (e) => {
   const el = e.detail.elt;

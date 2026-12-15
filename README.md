@@ -4,11 +4,11 @@ A small, secure web app to **wake**, **shut down** and **schedule** the computer
 It's one Go binary (~10 MB) with no database, built with htmx and Alpine.js.
 
 - **Wake-on-LAN**: sends magic packets to every local broadcast address, or to the one you set
-- **Shutdown over SSH**: uses the app's own ed25519 key. You can restrict the key to running only the shutdown command
-- **Live status**: every 10 s it tries common TCP ports. Needs no root or ICMP
+- **Shutdown, restart and sleep over SSH**: uses the app's own ed25519 key. You can restrict the key to running only those commands
+- **Live status**: every 2 s it tries common TCP ports, and calls a device offline only after two misses in a row. Needs no root or ICMP. While a device is waking, shutting down, restarting or going to sleep, its buttons are disabled and further actions are refused. Each device can also list service ports (shown open or closed) and link to its web page
 - **Network scan**: finds machines and their MACs on the local networks. Adding one takes a click
 - **Schedules**: a standard cron expression per device for waking and for shutting down
-- **Users**: admins manage everything; users can only wake and shut down. Two-factor (TOTP), sign-in with OpenID Connect or OAuth 2.0 providers (set up under Settings, linked per user under Account) and an activity log are built in
+- **Users**: admins manage everything; users can only wake and shut down, and can be limited to some devices (Settings → Users). Two-factor (TOTP), sign-in with OpenID Connect or OAuth 2.0 providers (set up under Settings, linked per user under Account) and an activity log are built in
 - **Email**: set up your SMTP server under **Settings → Email**. Users with an email address (under **Account**) can reset a forgotten password by email and are told when their password changes. Admins can get an email for failed actions, or for all activity
 
 ## Run
@@ -41,13 +41,17 @@ Locked out? Run:
 echo 'a new long password' | docker compose run --rm -T wakeuplan -data /data/wakeuplan.json -passwd admin
 ```
 
+- **API**: tokens (under **Account**) let scripts and Home Assistant list, wake, shut down, restart and suspend devices
+
 ## Shutdown setup (Linux target)
 
-1. Copy the key line from **Settings** into the SSH user's `~/.ssh/authorized_keys` on the target. The line looks like
-   `restrict,command="sudo shutdown -h now" ssh-ed25519 AAAA… wakeuplan`, so even a leaked key can only power the machine off.
-2. Allow the command without a password: `sudo visudo -f /etc/sudoers.d/wakeuplan` and add
-   `youruser ALL=(root) NOPASSWD: /usr/sbin/shutdown`.
-3. In the device's settings, set the **SSH user**.
+1. Copy the key line from **Settings** into the SSH user's `~/.ssh/authorized_keys` on the target. Its forced command runs only
+   `sudo shutdown -h now`, `sudo shutdown -r now` or `sudo systemctl suspend`, so even a leaked key can only power the machine off, restart or suspend it.
+2. Allow the commands without a password: `sudo visudo -f /etc/sudoers.d/wakeuplan` and add
+   `youruser ALL=(root) NOPASSWD: /usr/sbin/shutdown, /usr/bin/systemctl suspend`.
+3. In the device's settings, set the **SSH user**. Fill in the restart and sleep commands to show those buttons.
+
+Upgrading from the older key line `command="sudo shutdown -h now"`? Replace it before using restart or sleep: that line shuts the machine down whatever is asked.
 
 The target's SSH host key is pinned on the first connection. If the key changes later, the app refuses to connect.
 Windows: install OpenSSH Server and use the command `shutdown /s /t 0`.
@@ -57,6 +61,27 @@ Windows: install OpenSSH Server and use the command `shutdown /s /t 0`.
 Schedules use cron syntax (`minute hour day month weekday`) in the server's time zone (`TZ`). Examples:
 `30 7 * * 1-5` (weekdays at 07:30), `0 23 * * *` (every night at 23:00), `@daily`.
 
+## API
+
+Create a token under **Account** (it needs your password and is shown once). A token acts as its user, so it sees only that user's devices,
+and it works only on `/api`. Too many bad tokens from one address are blocked for 15 minutes.
+
+```bash
+curl -H "Authorization: Bearer wul_…" http://wakeuplan:8080/api/devices                  # list, with state and open ports
+curl -X POST -H "Authorization: Bearer wul_…" http://wakeuplan:8080/api/devices/ID/wake  # or shutdown, reboot, sleep
+```
+
+Home Assistant:
+
+```yaml
+rest_command:
+  wake_pc:
+    url: http://wakeuplan:8080/api/devices/ID/wake
+    method: post
+    headers:
+      authorization: !secret wakeuplan_bearer   # "Bearer wul_…"
+```
+
 ## Security
 
 - Passwords are stored as bcrypt hashes. Login and 2FA attempts are rate limited per IP and per account
@@ -65,6 +90,7 @@ Schedules use cron syntax (`minute hour day month weekday`) in the server's time
 - Cross-site requests are blocked with Go's `CrossOriginProtection`
 - The CSP is strict and allows no inline script or style. Alpine runs from its CSP build
 - No shell runs on the server: commands run only on the target, over SSH
+- API tokens are stored as SHA-256 hashes, can be revoked under Account, and don't open the web UI
 - The data file holds the session secret, the SSH key and the SMTP password, so it's written `0600`
 - Password-reset links expire after an hour and stop working once used. They point to the address set under Settings → Email, never to the request's `Host`. The form gives the same answer for unknown accounts, and it is rate limited
 - Put it behind HTTPS (Caddy, Traefik…) with `-trust-proxy` if you expose it beyond your LAN

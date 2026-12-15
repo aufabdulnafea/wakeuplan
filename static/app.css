@@ -131,11 +131,11 @@ body:has(main.auth){background:radial-gradient(60% 45% at 50% 0,color-mix(in srg
 .dev:hover{border-color:var(--line2)}
 .dev.s-up{--s:var(--ok)}.dev.s-waking,.dev.s-stopping{--s:var(--warn)}.dev.s-unknown{--s:var(--off)}
 .dev header{display:flex;align-items:center;gap:12px}
-.dev h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev h2{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dev header p{font-size:13px}
 .devicon{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;flex:none;color:var(--s);background:color-mix(in srgb,var(--s) 12%,transparent);transition:color .3s,background .3s}
 .devicon .ico{width:20px;height:20px}
-.pill{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:500;color:var(--s);background:color-mix(in srgb,var(--s) 12%,transparent);white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:500;color:color-mix(in srgb,var(--s) 65%,var(--fg));background:color-mix(in srgb,var(--s) 12%,transparent);white-space:nowrap}
 .pill i{width:6px;height:6px;border-radius:50%;background:var(--s);box-shadow:0 0 0 0 var(--s)}
 .s-up .pill i{animation:pulse 2s infinite}
 .s-waking .pill i,.s-stopping .pill i,.s-unknown .pill i{animation:blink 1s infinite alternate}
@@ -145,11 +145,17 @@ body:has(main.auth){background:radial-gradient(60% 45% at 50% 0,color-mix(in srg
 .dev dt{font-size:12px;color:var(--muted)}
 .dev dd{margin:2px 0 0;font-size:13.5px}
 .sched{display:flex;gap:8px;flex-wrap:wrap}
+.ports{display:flex;gap:6px;flex-wrap:wrap}
+.ports .chip{height:22px;padding:0 8px}
+.dev h2 a{color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:5px}
+.dev h2 a:hover{text-decoration:underline}
+.dev h2 .ext{width:13px;height:13px;opacity:.6;flex:none}
 .chip{display:inline-flex;align-items:center;gap:6px;height:24px;white-space:nowrap;padding:0 9px;border-radius:99px;font-size:12px;font-weight:500;border:1px solid var(--line2);color:var(--muted)}
 .chip .ico{width:14px;height:14px}
 .chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent)}
 .chip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent);background:color-mix(in srgb,var(--ok) 10%,transparent)}
 .dev footer{display:flex;gap:8px;align-items:center;margin-top:auto}
+.dev footer .btn{flex:none}
 
 /* dialog */
 dialog{width:min(640px,calc(100vw - 24px));max-height:calc(100vh - 40px);padding:24px;border:1px solid var(--line2);border-radius:14px;background:var(--card-solid);color:var(--fg);box-shadow:0 16px 48px rgba(0,0,0,.25)}

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
+<meta name="description" content="Wake, shut down and schedule the machines on your network.">
 <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}],"allowEval":false,"includeIndicatorStyles":false,"historyCacheSize":0}'>
 <title>{{.Title}} · WakeUpLan</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
@@ -16,9 +17,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="WakeUpLan">
 <link rel="stylesheet" href="/static/app.css?v={{assetv}}">
-<script src="/static/htmx.min.js" defer></script>
-<script src="/static/app.js?v={{assetv}}"></script><!-- not deferred: sets the theme before first paint -->
-<script src="/static/alpine.min.js" defer></script>
+<script src="/static/htmx.min.js?v={{assetv}}" defer></script>
+<script>{{themejs}}</script>
+<script src="/static/app.js?v={{assetv}}" defer></script>
+<script src="/static/alpine.min.js?v={{assetv}}" defer></script>
 </head>
 <body>{{end}}
 
@@ -36,7 +38,7 @@
 
 {{define "nav"}}
 <header class="top"><div class="wrap">
-  <a class="brand" href="/">{{template "logo"}}<span>WakeUp<b>Lan</b></span></a>
+  <a class="brand" href="/" aria-label="WakeUpLan home">{{template "logo"}}<span>WakeUp<b>Lan</b></span></a>
   <nav>
     <a href="/" {{if eq .Title "Devices"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">Devices</span></a>
     {{if .User.Admin}}<a href="/scan" {{if eq .Title "Scan network"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl">Scan</span></a>
@@ -56,6 +58,24 @@
 
 {{define "authbrand"}}<div class="authtools">{{template "thememenu"}}</div>
   <div class="authbrand">{{template "logo"}}<span class="brand">WakeUp<b>Lan</b></span></div>{{end}}
+
+{{/* the add form for a new Provider, or the edit form for a saved one; the name is its ID, so it can't change */}}
+{{define "provform"}}<form method="post" action="/settings" class="stack">
+        <input type="hidden" name="action" value="provider">{{if .ID}}<input type="hidden" name="edit" value="1">{{end}}
+        <div class="cols">
+          <label>Name <input name="pname" maxlength="40" required autocomplete="off" placeholder="GitHub" value="{{.Name}}" {{if .ID}}readonly{{end}}></label>
+          <label><span>Issuer <span class="opt">OpenID Connect</span></span><input name="issuer" type="url" autocomplete="off" placeholder="https://accounts.google.com" value="{{.Issuer}}"></label>
+          <label>Client ID <input name="client_id" required autocomplete="off" autocapitalize="none" spellcheck="false" value="{{.ClientID}}"></label>
+          <label>Client secret <input name="secret" type="password" autocomplete="new-password" placeholder="Leave empty to keep a saved one"></label>
+        </div>
+        <details class="more"><summary>OAuth 2.0 without an issuer, or custom scopes</summary><div class="cols">
+          <label>Authorization URL <input name="auth_url" type="url" autocomplete="off" placeholder="https://github.com/login/oauth/authorize" value="{{.AuthURL}}"></label>
+          <label>Token URL <input name="token_url" type="url" autocomplete="off" placeholder="https://github.com/login/oauth/access_token" value="{{.TokenURL}}"></label>
+          <label>User info URL <input name="user_url" type="url" autocomplete="off" placeholder="https://api.github.com/user" value="{{.UserURL}}"></label>
+          <label><span>Scopes <span class="opt">optional</span></span><input name="scopes" autocomplete="off" placeholder="openid email profile" value="{{.Scopes}}"></label>
+        </div></details>
+        <div class="actions"><button class="btn primary">{{if .ID}}Save {{.Name}}{{else}}Add provider{{end}}</button></div>
+</form>{{end}}
 
 {{define "msgs"}}{{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}{{if .Flash}}<p class="msg ok" role="status">{{.Flash}}</p>{{end}}{{end}}
 
@@ -148,7 +168,7 @@
       <button class="btn primary" hx-get="/devices/new" hx-target="#modal-body"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">Add device</span></button>
     </div>{{end}}
   </div>
-  <section id="grid" hx-get="/devices" hx-trigger="every 5s, refresh from:body" hx-swap="innerHTML">{{template "cards" .}}</section>
+  <section id="grid" hx-get="/devices" hx-trigger="every 2s, refresh from:body" hx-swap="innerHTML">{{template "cards" .}}</section>
 </main>
 {{template "foot" .}}{{end}}
 
@@ -160,28 +180,29 @@
   <h2>No devices yet</h2>
   {{if .User.Admin}}<p class="muted">Scan your network to find machines, or add one by hand.</p>
   <div class="row center"><a class="btn ghost" href="/scan">Scan network</a><button class="btn primary" hx-get="/devices/new" hx-target="#modal-body">Add device</button></div>
-  {{else}}<p class="muted">An admin hasn't added any machines yet.</p>{{end}}
+  {{else}}<p class="muted">No machines are shared with you yet. Ask an admin.</p>{{end}}
 </div>
 {{else}}<div class="grid">{{range .Cards}}
 <article class="dev s-{{.State}}">
   <header>
     <div class="devicon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
-    <div class="grow"><h3>{{.Name}}</h3><p class="mono muted">{{.IP}}</p></div>
+    <div class="grow"><h2>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="Open {{.URL}}">{{.Name}}<svg class="ico ext" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>{{else}}{{.Name}}{{end}}</h2><p class="mono muted">{{.IP}}</p></div>
     <span class="pill"><i></i>{{.Label}}</span>
   </header>
   <dl>
     <div><dt>MAC</dt><dd class="mono">{{.MAC}}</dd></div>
     <div><dt>Last seen</dt><dd>{{if .Up}}Now{{else if .Seen.IsZero}}—{{else}}{{ago .Seen}}{{end}}</dd></div>
   </dl>
+  {{if .Ports}}<div class="ports" aria-label="Service ports">{{$c := .}}{{range .Ports}}{{if $c.IsOpen .}}<span class="chip mono ok" title="Port {{.}} is open">{{.}}</span>{{else}}<span class="chip mono" title="Port {{.}} is closed">{{.}}</span>{{end}}{{end}}</div>{{end}}
   {{if or (not .NextWake.IsZero) (not .NextShutdown.IsZero)}}<div class="sched">
     {{if not .NextWake.IsZero}}<span class="chip" title="Wake schedule: {{.WakeCron}}"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Wake {{when .NextWake}}</span>{{end}}
     {{if not .NextShutdown.IsZero}}<span class="chip" title="Shutdown schedule: {{.ShutdownCron}}"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Off {{when .NextShutdown}}</span>{{end}}
   </div>{{end}}
   <footer>
-    {{if not .Up}}<button class="btn primary" hx-post="/devices/{{.ID}}/wake" hx-swap="none" hx-disabled-elt="this"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg><span class="lbl">Wake</span></button>{{end}}
+    {{if not .Up}}<button class="btn primary" hx-post="/devices/{{.ID}}/wake" hx-swap="none" hx-disabled-elt="this"{{if .Pending}} disabled{{end}}><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg><span class="lbl">Wake</span></button>{{end}}
     {{if .SSHUser}}<span class="confirm" x-data="confirm" x-on:click.outside="close()" x-on:keydown.escape="close()" x-bind:data-armed="open">
-      <button type="button" class="btn ghost" x-show="!open" x-on:click="toggle()"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">Shut down</span></button>
-      <span class="row" x-show="open" x-cloak><button class="btn danger" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">Shut down</span></button><button type="button" class="btn ghost icon" x-on:click="close()" title="Keep it on" aria-label="Keep it on"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></span>
+      <button type="button" class="btn ghost" x-show="!open" x-on:click="toggle()"{{if .Pending}} disabled{{end}}><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">{{if or .RebootCmd .SleepCmd}}Power{{else}}Shut down{{end}}</span></button>
+      <span class="row" x-show="open" x-cloak>{{if or .RebootCmd .SleepCmd}}<button class="btn danger icon" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()" title="Shut down" aria-label="Shut down"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></button>{{else}}<button class="btn danger" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">Shut down</span></button>{{end}}{{if .RebootCmd}}<button class="btn ghost icon" hx-post="/devices/{{.ID}}/reboot" hx-swap="none" x-on:click="close()" title="Restart" aria-label="Restart"><svg class="ico" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>{{end}}{{if .SleepCmd}}<button class="btn ghost icon" hx-post="/devices/{{.ID}}/sleep" hx-swap="none" x-on:click="close()" title="Sleep" aria-label="Sleep"><svg class="ico" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>{{end}}<button type="button" class="btn ghost icon" x-on:click="close()" title="Keep it on" aria-label="Keep it on"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></span>
     </span>{{end}}
     {{if $.User.Admin}}<button class="btn ghost icon end" hx-get="/devices/{{.ID}}/edit" hx-target="#modal-body" title="Edit {{.Name}}" aria-label="Edit {{.Name}}"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>{{end}}
   </footer>
@@ -195,7 +216,10 @@
     <label>IP address <input name="ip" value="{{.Dev.IP}}" class="mono" required placeholder="192.168.1.20"></label>
     <label>MAC address <input name="mac" value="{{.Dev.MAC}}" class="mono" required placeholder="3c:7c:3f:12:ab:cd"></label>
     <label><span>Broadcast <span class="opt">optional</span></span><input name="broadcast" value="{{.Dev.Broadcast}}" class="mono" placeholder="every local network"></label>
+    <label><span>Web page <span class="opt">optional</span></span><input name="url" type="url" value="{{.Dev.URL}}" maxlength="300" autocomplete="off" placeholder="https://192.168.1.20:8006"></label>
+    <label><span>Service ports <span class="opt">optional</span></span><input name="ports" value="{{range $i, $p := .Dev.Ports}}{{if $i}}, {{end}}{{$p}}{{end}}" class="mono" autocomplete="off" placeholder="22, 3389, 8006"></label>
   </div>
+  <p class="hint">The card links its name to the web page, and shows each service port as open or closed.</p>
   <fieldset>
     <legend>Shut down over SSH <span class="opt">optional</span></legend>
     <p class="hint">Add this app's public key from <a href="/settings">Settings</a> to the device's <code>authorized_keys</code>.</p>
@@ -203,7 +227,12 @@
       <label>SSH user <input name="ssh_user" value="{{.Dev.SSHUser}}" autocomplete="off" placeholder="leave empty to disable"></label>
       <label>Port <input name="ssh_port" type="number" min="1" max="65535" value="{{if .Dev.SSHPort}}{{.Dev.SSHPort}}{{else}}22{{end}}"></label>
     </div>
-    <label>Command <input name="shutdown_cmd" class="mono" maxlength="200" value="{{if .Dev.ShutdownCmd}}{{.Dev.ShutdownCmd}}{{else}}sudo shutdown -h now{{end}}"><span class="hint">Windows: <code>shutdown /s /t 0</code></span></label>
+    <label>Shutdown command <input name="shutdown_cmd" class="mono" maxlength="200" value="{{if .Dev.ShutdownCmd}}{{.Dev.ShutdownCmd}}{{else}}sudo shutdown -h now{{end}}"><span class="hint">Windows: <code>shutdown /s /t 0</code></span></label>
+    <div class="cols">
+      <label><span>Restart command <span class="opt">optional</span></span><input name="reboot_cmd" class="mono" maxlength="200" value="{{.Dev.RebootCmd}}" placeholder="sudo shutdown -r now"></label>
+      <label><span>Sleep command <span class="opt">optional</span></span><input name="sleep_cmd" class="mono" maxlength="200" value="{{.Dev.SleepCmd}}" placeholder="sudo systemctl suspend"></label>
+    </div>
+    <p class="hint">Leave a command empty to hide its button. The key line from Settings allows only <code>sudo shutdown -h now</code>, <code>sudo shutdown -r now</code> and <code>sudo systemctl suspend</code>. A device set up with an older key line shuts down on every one of these, so replace its line first.</p>
     {{if .Dev.HostKey}}<label class="check"><input type="checkbox" name="forget_key" value="1"> Forget the pinned SSH host key (only after reinstalling the device)</label>{{end}}
   </fieldset>
   <fieldset>
@@ -274,18 +303,24 @@
     <ol class="steps">
       <li>
         <h3>Authorize WakeUpLan's key</h3>
-        <p class="muted">On the device, run this as the user WakeUpLan should sign in as. The key can only shut the device down, even if it leaks.</p>
-        <div class="sh">{{template "copyfield" (printf "mkdir -p -m 700 ~/.ssh && echo 'restrict,command=\"sudo shutdown -h now\" %s' >> ~/.ssh/authorized_keys" .PubKey)}}</div>
-        <details class="more"><summary>Add the key by hand instead</summary>{{template "copyfield" (printf "restrict,command=\"sudo shutdown -h now\" %s" .PubKey)}}<p class="hint">Paste it as one line into <code>~/.ssh/authorized_keys</code>.</p></details>
+        <p class="muted">On the device, run this as the user WakeUpLan should sign in as. The key can only shut down, restart or suspend the device, even if it leaks.</p>
+        <div class="sh">{{template "copyfield" (printf "mkdir -p -m 700 ~/.ssh && echo '%s' >> ~/.ssh/authorized_keys" .PubKey)}}</div>
+        <details class="more"><summary>Add the key by hand instead</summary>{{template "copyfield" .PubKey}}<p class="hint">Paste it as one line into <code>~/.ssh/authorized_keys</code>.</p></details>
       </li>
       <li>
         <h3>Allow the shutdown without a password</h3>
-        <p class="muted">Run this as the same user. It lets that user run <code>shutdown</code> through sudo, and nothing else.</p>
-        <div class="sh">{{template "copyfield" "echo \"$USER ALL=(root) NOPASSWD: /usr/sbin/shutdown\" | sudo tee /etc/sudoers.d/wakeuplan && sudo chmod 440 /etc/sudoers.d/wakeuplan"}}</div>
+        <p class="muted">Run this as the same user. It lets that user run <code>shutdown</code> and <code>systemctl suspend</code> through sudo, and nothing else.</p>
+        <div class="sh">{{template "copyfield" "echo \"$USER ALL=(root) NOPASSWD: /usr/sbin/shutdown, /usr/bin/systemctl suspend\" | sudo tee /etc/sudoers.d/wakeuplan && sudo chmod 440 /etc/sudoers.d/wakeuplan"}}</div>
       </li>
       <li>
         <h3>Enter the SSH user in WakeUpLan</h3>
         <p class="muted">Edit the device under <a href="/">Devices</a> and fill in <b>SSH user</b>. The device's host key is remembered on the first shutdown.</p>
+      </li>
+      <li>
+        <h3>Let Wake bring it back from sleep <span class="opt">optional</span></h3>
+        <p class="muted">Needed only if you use Sleep. Run this on the device. It turns on Wake-on-LAN for its wired connections in NetworkManager, and takes effect after the next reboot. Wi-Fi usually can't wake a sleeping device.</p>
+        <div class="sh">{{template "copyfield" `nmcli -t -f NAME,TYPE c show | awk -F: '$2=="802-3-ethernet"{print $1}' | while read -r c; do sudo nmcli c modify "$c" 802-3-ethernet.wake-on-lan magic; done`}}</div>
+        <details class="more"><summary>Without NetworkManager, or on Windows</summary>{{template "copyfield" "sudo ethtool -s eth0 wol g"}}<p class="hint">Replace <code>eth0</code> with the wired interface from <code>ip link</code>. This lasts until the next reboot. On Windows, open the network adapter in Device Manager and, under Power Management, tick <b>Allow this device to wake the computer</b> and <b>Only allow a magic packet</b>. Some computers also need Wake-on-LAN turned on in the BIOS.</p></details>
       </li>
     </ol>
   </section>
@@ -300,13 +335,21 @@
         <div class="badges">
           {{if .Admin}}<span class="chip"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>Admin</span>{{else}}<span class="chip">User</span>{{end}}
           {{if .TOTP}}<span class="chip ok"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>2FA on</span>{{else}}<span class="chip warn" title="Signs in with a password only">No 2FA</span>{{end}}
+          {{if not .Admin}}{{if .Limited}}<span class="chip">{{len .Devices}} of {{len $.Devs}} devices</span>{{else}}<span class="chip">All devices</span>{{end}}{{end}}
         </div>
+        {{if not .Admin}}{{$u := .}}<details class="more"><summary>Devices {{.Name}} can use</summary>
+          <form method="post" action="/settings" class="stack">
+            <input type="hidden" name="action" value="access"><input type="hidden" name="name" value="{{.Name}}">
+            <label class="check"><input type="checkbox" name="limited" value="1"{{if .Limited}} checked{{end}}> Only the devices ticked below (new devices aren't added)</label>
+            {{range $.Devs}}<label class="check"><input type="checkbox" name="dev" value="{{.ID}}"{{if $u.Can .ID}}{{if $u.Limited}} checked{{end}}{{end}}> {{.Name}}</label>{{else}}<p class="hint">No devices yet.</p>{{end}}
+            <div class="actions"><button class="btn sm primary">Save access</button></div>
+          </form></details>{{end}}
       </div>
       {{if ne .Name $.User.Name}}<form method="post" action="/settings" class="uact">
         <input type="hidden" name="name" value="{{.Name}}">
         {{if .TOTP}}<button class="btn sm ghost" name="action" value="reset-2fa" title="Turn off two-factor for {{.Name}}">Reset 2FA</button>{{end}}
         <span class="confirm" x-data="confirm" x-on:click.outside="close()"><button type="button" class="btn sm ghost danger-text" x-show="!open" x-on:click="toggle()">Delete</button><button class="btn sm danger" name="action" value="delete" x-show="open" x-cloak>Delete {{.Name}}</button></span>
-      </form>{{end}}
+</form>{{end}}
     </li>{{end}}
     <li class="adder"><button type="button" data-dialog="adduser"><span class="plus" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Add user</button></li></ul>
     <dialog id="adduser" class="sheet" aria-labelledby="adduser-h"{{if .New}} data-open{{end}}>
@@ -353,26 +396,13 @@
     <div class="sechead"><h2>Sign-in providers</h2><p class="muted">Let users log in with OpenID Connect (Google, Microsoft, Keycloak, Authentik…) or OAuth 2.0 (GitHub). Each user links their account under Account first.</p></div>
     <div class="stack">
       {{if .Providers}}<ul class="sessions">{{range .Providers}}<li>
-        <div class="grow"><b>{{.Name}}</b> <span class="chip">{{if .Issuer}}OIDC{{else}}OAuth 2.0{{end}}</span><div class="hint">Callback URL: <code>{{$.AppURL}}/oauth/{{.ID}}/callback</code></div></div>
+        <div class="grow"><b>{{.Name}}</b> <span class="chip">{{if .Issuer}}OIDC{{else}}OAuth 2.0{{end}}</span><div class="hint">Callback URL: <code>{{$.AppURL}}/oauth/{{.ID}}/callback</code></div>
+          <details class="more"><summary>Edit</summary>{{template "provform" .}}</details></div>
         <form method="post" action="/settings" class="confirm" x-data="confirm" x-on:click.outside="close()"><input type="hidden" name="id" value="{{.ID}}"><button type="button" class="btn sm ghost danger-text" x-show="!open" x-on:click="toggle()">Delete</button><button class="btn sm danger" name="action" value="provider-delete" x-show="open" x-cloak>Delete {{.Name}}</button></form>
       </li>{{end}}</ul>{{end}}
-      <form method="post" action="/settings" class="stack">
-        <input type="hidden" name="action" value="provider">
-        <div class="cols">
-          <label>Name <input name="pname" maxlength="40" required autocomplete="off" placeholder="GitHub"></label>
-          <label><span>Issuer <span class="opt">OpenID Connect</span></span><input name="issuer" type="url" autocomplete="off" placeholder="https://accounts.google.com"></label>
-          <label>Client ID <input name="client_id" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-          <label>Client secret <input name="secret" type="password" autocomplete="new-password" placeholder="Leave empty to keep a saved one"></label>
-        </div>
-        <details class="more"><summary>OAuth 2.0 without an issuer, or custom scopes</summary><div class="cols">
-          <label>Authorization URL <input name="auth_url" type="url" autocomplete="off" placeholder="https://github.com/login/oauth/authorize"></label>
-          <label>Token URL <input name="token_url" type="url" autocomplete="off" placeholder="https://github.com/login/oauth/access_token"></label>
-          <label>User info URL <input name="user_url" type="url" autocomplete="off" placeholder="https://api.github.com/user"></label>
-          <label><span>Scopes <span class="opt">optional</span></span><input name="scopes" autocomplete="off" placeholder="openid email profile"></label>
-        </div></details>
-        <p class="hint">Register WakeUpLan with the provider using the callback URL <code>{{.AppURL}}/oauth/&lt;name&gt;/callback</code>, where &lt;name&gt; is the name in lowercase. Saving a name that exists updates it.</p>
-        <div class="actions"><button class="btn primary">Save provider</button></div>
-      </form>
+      <h3>Add a provider</h3>
+      <p class="hint">Add as many as you like. Register WakeUpLan with each provider using the callback URL <code>{{.AppURL}}/oauth/&lt;name&gt;/callback</code>, where &lt;name&gt; is the name in lowercase.</p>
+      {{template "provform" newprov}}
     </div>
   </section>
 
@@ -387,7 +417,7 @@
 {{define "account"}}{{template "head" .}}{{template "nav" .}}
 <main class="wrap">
   <div class="pagehead"><div class="row"><span class="avatar lg av-{{hue .User.Name}}" aria-hidden="true">{{initials .User.Name}}</span><div><h1>{{.User.Name}}</h1><p class="muted">{{if .User.Admin}}Admin{{else}}User{{end}} account</p></div></div></div>
-  {{if not (or .Codes .TOTPSecret)}}{{template "msgs" .}}{{end}}
+  {{if not (or .Codes .TOTPSecret .NewToken)}}{{template "msgs" .}}{{end}}
   <section class="card acard">
     <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
       <div><h2>Two-factor authentication {{if .User.TOTP}}<span class="chip ok">On</span>{{else}}<span class="chip">Off</span>{{end}}</h2><p class="muted">A code from your phone on every login, so a stolen password isn't enough.</p></div>
@@ -432,6 +462,24 @@
     </li>{{end}}</ul>
   </section>{{end}}
   <section class="card acard">
+    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="m8 9-4 3 4 3M16 9l4 3-4 3M13.5 6l-3 12"/></svg></span>
+      <div><h2>API tokens {{if .User.Tokens}}<span class="chip">{{len .User.Tokens}}</span>{{end}}</h2><p class="muted">Let scripts and Home Assistant wake and shut down {{if .User.Admin}}devices{{else}}your devices{{end}} as you. Tokens stay valid until you revoke them.</p></div></header>
+    <div class="abody">
+      {{if .User.Tokens}}<ul class="sessions">{{range .User.Tokens}}<li>
+        <div class="grow"><b>{{.Name}}</b><span class="hint">created {{.Created.Format "Jan 2"}} · {{if .Used.IsZero}}never used{{else}}used {{ago .Used}}{{end}}</span></div>
+        <form method="post" action="/account"><input type="hidden" name="action" value="token-revoke"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm ghost danger-text" aria-label="Revoke {{.Name}}">Revoke</button></form>
+      </li>{{end}}</ul>{{end}}
+      <form method="post" action="/account" class="stack">
+        <input type="hidden" name="action" value="token-new">
+        <div class="cols">
+          <label>Token name <input name="token_name" maxlength="40" required autocomplete="off" placeholder="Home Assistant"></label>
+          <input type="text" name="username" value="{{.User.Name}}" autocomplete="username" hidden><label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+        </div>
+        <div class="actions"><button class="btn primary">Create token</button></div>
+      </form>
+    </div>
+  </section>
+  <section class="card acard">
     <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
       <div><h2>Sessions <span class="chip">{{len .User.Sessions}} active</span></h2><p class="muted">Browsers logged in to your account. Log out any you don't recognise, for example after losing a laptop.</p></div></header>
     <div class="abody">
@@ -443,7 +491,18 @@
       {{else}}<p class="hint">No other browsers are logged in.</p>{{end}}
     </div>
   </section>
-  {{if .Codes}}
+  {{if .NewToken}}
+  <dialog class="sheet" data-open data-lock aria-labelledby="tok-h">
+    <div class="stack">
+      <div><h2 id="tok-h">Copy your API token</h2><p class="muted">It isn't shown again. Send it in the <code>Authorization</code> header.</p></div>
+      {{template "msgs" .}}
+      {{template "copyfield" .NewToken}}
+      <p class="hint">For example:</p>
+      {{template "copyfield" (printf "curl -H 'Authorization: Bearer %s' %s/api/devices" .NewToken .AppURL)}}
+      <div class="actions"><a class="btn primary" href="/account">I copied it</a></div>
+    </div>
+  </dialog>
+  {{else if .Codes}}
   <dialog class="sheet" data-open data-lock aria-labelledby="codes-h">
     <div class="stack">
       <div><h2 id="codes-h">Save your recovery codes</h2><p class="muted">Each one signs you in once without your phone. They are not shown again.</p></div>

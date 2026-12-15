@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,14 +15,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 //go:embed ui.html
@@ -61,6 +64,8 @@ type page struct {
 	Mail      Mail       // the SMTP password is never set here: see pubMail
 	Providers []Provider // sign-in providers, without secrets: see providers
 	AppURL    string     // settings: a guess at the app's address, only as a placeholder
+	Devs      []Device   // settings: to choose a user's devices
+	NewToken  string     // account: a new API token, shown once
 }
 
 type card struct {
@@ -103,7 +108,7 @@ func agent(ua string) string {
 // assetVersion changes with the static files, so a browser never pairs new pages with cached old CSS or JS.
 var assetVersion = func() string {
 	h := fnv.New32a()
-	for _, f := range []string{"static/app.css", "static/app.js"} {
+	for _, f := range []string{"static/app.css", "static/app.js", "static/htmx.min.js", "static/alpine.min.js"} {
 		b, _ := staticFS.ReadFile(f)
 		h.Write(b)
 	}
@@ -112,6 +117,8 @@ var assetVersion = func() string {
 
 func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 	funcs := template.FuncMap{
+		"themejs": func() template.JS { return themeJS },
+		"newprov": func() Provider { return Provider{} },
 		"ago": func(t time.Time) string {
 			d := time.Since(t).Round(time.Second)
 			switch {
@@ -176,8 +183,9 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 
 	mux.HandleFunc("GET /{$}", s.auth(false, s.home))
 	mux.HandleFunc("GET /devices", s.auth(false, s.grid))
-	mux.HandleFunc("POST /devices/{id}/wake", s.auth(false, s.action))
-	mux.HandleFunc("POST /devices/{id}/shutdown", s.auth(false, s.action))
+	mux.HandleFunc("POST /devices/{id}/{verb}", s.auth(false, s.action))
+	mux.HandleFunc("GET /api/devices", s.api(s.apiDevices))
+	mux.HandleFunc("POST /api/devices/{id}/{verb}", s.api(s.apiAction))
 	mux.HandleFunc("GET /devices/new", s.auth(true, s.deviceForm))
 	mux.HandleFunc("GET /devices/{id}/edit", s.auth(true, s.deviceForm))
 	mux.HandleFunc("POST /devices", s.auth(true, s.saveDevice))
@@ -195,7 +203,11 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 
 	static := http.FileServerFS(staticFS)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		cc := "public, max-age=3600"
+		if r.URL.Query().Has("v") { // versioned URLs change whenever the file does
+			cc = "public, max-age=31536000, immutable"
+		}
+		w.Header().Set("Cache-Control", cc)
 		static.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
@@ -203,7 +215,10 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 	return securityHeaders(http.NewCrossOriginProtection().Handler(limitBody(mux)))
 }
 
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+// themeJS runs inline in <head> so the saved theme applies before first paint; the CSP allows it by hash.
+const themeJS = `try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}`
+
+var csp = "default-src 'none'; script-src 'self' 'sha256-" + func() string { h := sha256.Sum256([]byte(themeJS)); return base64.StdEncoding.EncodeToString(h[:]) }() + "'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -265,55 +280,96 @@ func toast(w http.ResponseWriter, msg string, ok bool, extra ...string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *server) cards() []card {
+// cards are the devices u may use, with their status.
+func (s *server) cards(u *User) []card {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	now := time.Now()
-	out := make([]card, len(s.st.Devices))
-	for i, d := range s.st.Devices {
-		out[i] = card{Device: d, status: s.st.status[d.ID]}
-		if c, err := parseCron(d.WakeCron); err == nil {
-			out[i].NextWake = c.next(now)
+	var out []card
+	for _, d := range s.st.Devices {
+		if !u.Can(d.ID) {
+			continue
 		}
-		if c, err := parseCron(d.ShutdownCron); err == nil && d.SSHUser != "" {
-			out[i].NextShutdown = c.next(now)
+		c := card{Device: d, status: s.st.status[d.ID]}
+		if cr, err := parseCron(d.WakeCron); err == nil {
+			c.NextWake = cr.next(now)
 		}
+		if cr, err := parseCron(d.ShutdownCron); err == nil && d.SSHUser != "" {
+			c.NextShutdown = cr.next(now)
+		}
+		out = append(out, c)
 	}
 	slices.SortStableFunc(out, func(a, b card) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return out
 }
 
 func (s *server) home(w http.ResponseWriter, r *http.Request, u *User) {
-	s.render(w, r, http.StatusOK, "home", page{Title: "Devices", User: u, Cards: s.cards()})
+	s.render(w, r, http.StatusOK, "home", page{Title: "Devices", User: u, Cards: s.cards(u)})
 }
 
+// grid answers the dashboard's poll. It is asked for every 2 seconds, so an unchanged grid comes back as
+// 204 (no swap): the cards keep their focus and hover, and the page stays quiet.
 func (s *server) grid(w http.ResponseWriter, r *http.Request, u *User) {
-	s.render(w, r, http.StatusOK, "grid", page{User: u, Cards: s.cards()})
+	var b bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&b, "grid", page{User: u, Cards: s.cards(u)}); err != nil {
+		log.Printf("render grid: %v", err)
+		http.Error(w, "render failed", http.StatusInternalServerError)
+		return
+	}
+	sum := sha256.Sum256(b.Bytes())
+	v := hex.EncodeToString(sum[:8])
+	w.Header().Set("X-Grid", v)
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Header.Get("X-Grid") == v {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(b.Bytes())
+}
+
+var errGone = errors.New("That device is gone.")
+
+// power wakes, shuts down, restarts or suspends device id for u, and says what it did. who goes to the log.
+func (s *server) power(u *User, id, verb, who string) (string, error) {
+	d, ok := s.st.device(id)
+	if !ok || !u.Can(id) {
+		return "", errGone // a device the user may not use looks like one that doesn't exist
+	}
+	var busy errBusy
+	if verb == "wake" {
+		if err := s.st.doWake(d, who); errors.As(err, &busy) {
+			return "", errors.New(d.Name + " is still " + busy.Error() + ".")
+		} else if err != nil {
+			return "", errors.New("Couldn't wake " + d.Name + ": " + err.Error())
+		}
+		return "Magic packet sent to " + d.Name + ".", nil
+	}
+	words, ok := powerWords[verb]
+	if !ok {
+		return "", errors.New("Unknown action.")
+	}
+	if d.SSHUser == "" {
+		return "", errors.New(d.Name + " has no SSH user set, so WakeUpLan can't reach it over SSH.")
+	}
+	if powerCmd(d, verb) == "" {
+		return "", errors.New(d.Name + " isn't set up to " + words[1] + " over SSH.")
+	}
+	if err := s.st.doPower(d, who, verb); errors.As(err, &busy) {
+		return "", errors.New(d.Name + " is still " + busy.Error() + ".")
+	} else if err != nil {
+		return "", errors.New("Couldn't " + words[1] + " " + d.Name + ": " + err.Error())
+	}
+	return d.Name + map[string]string{"shutdown": " is shutting down.", "reboot": " is restarting.", "sleep": " is going to sleep."}[verb], nil
 }
 
 func (s *server) action(w http.ResponseWriter, r *http.Request, u *User) {
-	d, ok := s.st.device(r.PathValue("id"))
-	if !ok {
-		toast(w, "That device is gone.", false, "refresh")
+	msg, err := s.power(u, r.PathValue("id"), r.PathValue("verb"), u.Name)
+	if err != nil {
+		toast(w, err.Error(), false, "refresh")
 		return
 	}
-	if strings.HasSuffix(r.URL.Path, "/wake") {
-		if err := s.st.doWake(d, u.Name); err != nil {
-			toast(w, "Couldn't wake "+d.Name+": "+err.Error(), false)
-			return
-		}
-		toast(w, "Magic packet sent to "+d.Name+".", true, "refresh")
-		return
-	}
-	if d.SSHUser == "" {
-		toast(w, d.Name+" has no SSH user set, so it can't be shut down.", false)
-		return
-	}
-	if err := s.st.doShutdown(d, u.Name); err != nil {
-		toast(w, "Couldn't shut down "+d.Name+": "+err.Error(), false)
-		return
-	}
-	toast(w, d.Name+" is shutting down.", true, "refresh")
+	toast(w, msg, true, "refresh")
 }
 
 func (s *server) deviceForm(w http.ResponseWriter, r *http.Request, u *User) {
@@ -345,6 +401,9 @@ func (s *server) saveDevice(w http.ResponseWriter, r *http.Request, u *User) {
 				}
 				return d.ID == id
 			})
+			for i := range s.st.Users {
+				s.st.Users[i].Devices = slices.DeleteFunc(s.st.Users[i].Devices, func(x string) bool { return x == id })
+			}
 			return nil
 		})
 		s.st.logEvent(u.Name, "Deleted device "+name, false)
@@ -355,10 +414,19 @@ func (s *server) saveDevice(w http.ResponseWriter, r *http.Request, u *User) {
 		ID: id, Name: strings.TrimSpace(r.FormValue("name")), MAC: strings.TrimSpace(r.FormValue("mac")),
 		IP: strings.TrimSpace(r.FormValue("ip")), Broadcast: strings.TrimSpace(r.FormValue("broadcast")),
 		SSHUser: strings.TrimSpace(r.FormValue("ssh_user")), ShutdownCmd: strings.TrimSpace(r.FormValue("shutdown_cmd")),
+		RebootCmd: strings.TrimSpace(r.FormValue("reboot_cmd")), SleepCmd: strings.TrimSpace(r.FormValue("sleep_cmd")),
+		URL:      strings.TrimSpace(r.FormValue("url")),
 		WakeCron: strings.Join(strings.Fields(r.FormValue("wake_cron")), " "), ShutdownCron: strings.Join(strings.Fields(r.FormValue("shutdown_cron")), " "),
 	}
-	err := validate(&d, r.FormValue("ssh_port"))
-	if err == nil {
+	var err error
+	for _, f := range strings.FieldsFunc(r.FormValue("ports"), func(c rune) bool { return c == ',' || c == ' ' }) {
+		n, perr := strconv.Atoi(f)
+		if perr != nil {
+			n = -1 // let validate say so
+		}
+		d.Ports = append(d.Ports, n)
+	}
+	if err = validate(&d, r.FormValue("ssh_port")); err == nil {
 		err = s.st.edit(func() error {
 			if d.ID == "" {
 				d.ID = newToken()[:12]
@@ -397,8 +465,14 @@ func validate(d *Device, port string) error {
 		return errors.New("The broadcast address must be an IPv4 address, like 192.168.1.255, or empty.")
 	case d.SSHUser != "" && !sshUserRe.MatchString(d.SSHUser):
 		return errors.New("That SSH user name isn't valid.")
-	case len(d.ShutdownCmd) > 200 || strings.ContainsAny(d.ShutdownCmd, "\r\n\x00"):
-		return errors.New("The shutdown command must be one line of up to 200 characters.")
+	case badCmd(d.ShutdownCmd) || badCmd(d.RebootCmd) || badCmd(d.SleepCmd):
+		return errors.New("Each SSH command must be one line of up to 200 characters.")
+	case len(d.Ports) > 16:
+		return errors.New("List up to 16 service ports.")
+	case slices.ContainsFunc(d.Ports, func(p int) bool { return p < 1 || p > 65535 }):
+		return errors.New("Service ports must be numbers from 1 to 65535, separated by commas.")
+	case d.URL != "" && !webURL(d.URL):
+		return errors.New("The link must be a web address starting with http:// or https://.")
 	}
 	mac, err := net.ParseMAC(d.MAC)
 	if err != nil || len(mac) != 6 {
@@ -428,7 +502,19 @@ func validate(d *Device, port string) error {
 	if d.ShutdownCron != "" && d.SSHUser == "" {
 		return errors.New("A shutdown schedule needs an SSH user.")
 	}
+	if (d.RebootCmd != "" || d.SleepCmd != "") && d.SSHUser == "" {
+		return errors.New("Restart and sleep need an SSH user.")
+	}
+	slices.Sort(d.Ports)
+	d.Ports = slices.Compact(d.Ports)
 	return nil
+}
+
+func badCmd(c string) bool { return len(c) > 200 || strings.ContainsAny(c, "\r\n\x00") }
+
+func webURL(v string) bool {
+	u, err := url.Parse(v)
+	return err == nil && len(v) <= 300 && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // scan starts a scan unless one is running (?join only waits for a running one) and answers with the
@@ -536,11 +622,22 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 		case "provider":
 			err = s.saveProvider(Provider{Name: strings.TrimSpace(r.FormValue("pname")), Issuer: strings.TrimSpace(r.FormValue("issuer")),
 				AuthURL: strings.TrimSpace(r.FormValue("auth_url")), TokenURL: strings.TrimSpace(r.FormValue("token_url")), UserURL: strings.TrimSpace(r.FormValue("user_url")),
-				ClientID: strings.TrimSpace(r.FormValue("client_id")), Secret: strings.TrimSpace(r.FormValue("secret")), Scopes: strings.Join(strings.Fields(r.FormValue("scopes")), " ")})
+				ClientID: strings.TrimSpace(r.FormValue("client_id")), Secret: strings.TrimSpace(r.FormValue("secret")), Scopes: strings.Join(strings.Fields(r.FormValue("scopes")), " ")}, r.FormValue("edit") != "")
 			name, p.Flash = strings.TrimSpace(r.FormValue("pname")), "Saved the sign-in provider."
 		case "provider-delete":
 			err = s.deleteProvider(r.FormValue("id"))
 			name, p.Flash = r.FormValue("id"), "Deleted the sign-in provider."
+		case "access":
+			err = s.st.editUser(name, func(x *User) error {
+				x.Limited, x.Devices = r.FormValue("limited") != "", nil
+				for _, id := range r.Form["dev"] {
+					if slices.ContainsFunc(s.st.Devices, func(d Device) bool { return d.ID == id }) {
+						x.Devices = append(x.Devices, id)
+					}
+				}
+				return nil
+			})
+			p.Flash = "Saved which devices " + name + " can use."
 		case "reset-2fa":
 			err = s.st.editUser(name, func(x *User) error { x.TOTP, x.TOTPStep, x.Recovery, x.Sessions = "", 0, nil, nil; x.Gen++; return nil })
 			p.Flash = "Two-factor authentication is off for " + name + ". They can turn it on again under Account."
@@ -549,7 +646,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 			p.Error, p.Flash = err.Error(), ""
 			p.New = r.FormValue("action") == "add" // reopens the add-user popup with the error in it
 		} else {
-			s.st.logEvent(u.Name, map[string]string{"add": "Added user ", "delete": "Deleted user ", "reset-2fa": "Reset two-factor for ",
+			s.st.logEvent(u.Name, map[string]string{"add": "Added user ", "delete": "Deleted user ", "reset-2fa": "Reset two-factor for ", "access": "Changed device access for ",
 				"mail": "Changed the email settings", "mail-test": "Changed the email settings",
 				"provider": "Saved sign-in provider ", "provider-delete": "Deleted sign-in provider "}[r.FormValue("action")]+name, false)
 		}
@@ -557,22 +654,25 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 	s.st.mu.Lock()
 	p.Users = slices.Clone(s.st.Users)
 	p.Log = slices.Clone(s.st.Log)
+	p.Devs = slices.Clone(s.st.Devices)
 	s.st.mu.Unlock()
 	slices.Reverse(p.Log)
 	p.Mail = s.pubMail()
 	p.Providers = s.providers()
 	p.AppURL = s.baseURL(r)
-	p.PubKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.st.signer.PublicKey()))) + " wakeuplan"
+	p.PubKey = keyLine(s.st.signer.PublicKey())
 	s.render(w, r, http.StatusOK, "settings", p)
 }
 
 // State names the card's look: waking, stopping, unknown, up or down.
 func (c card) State() string {
-	switch {
-	case c.Pending == "wake":
+	switch c.Pending {
+	case "wake", "reboot":
 		return "waking"
-	case c.Pending == "shutdown":
+	case "shutdown", "sleep":
 		return "stopping"
+	}
+	switch {
 	case !c.Known:
 		return "unknown"
 	case c.Up:
@@ -581,6 +681,11 @@ func (c card) State() string {
 	return "down"
 }
 
+func (c card) IsOpen(port int) bool { return slices.Contains(c.Open, port) }
+
 func (c card) Label() string {
+	if l, ok := map[string]string{"reboot": "Restarting", "sleep": "Going to sleep"}[c.Pending]; ok {
+		return l
+	}
 	return map[string]string{"waking": "Waking", "stopping": "Shutting down", "unknown": "Checking", "up": "Online", "down": "Offline"}[c.State()]
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -145,9 +146,35 @@ func alive(ctx context.Context, host string, ports []int, timeout time.Duration)
 	return false
 }
 
-// shutdown runs the device's shutdown command over SSH with this app's key. The host key is
+// openPorts returns the ports of host that accept a connection.
+func openPorts(ctx context.Context, host string, ports []int, timeout time.Duration) []int {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ok := make([]bool, len(ports))
+	var wg sync.WaitGroup
+	for i, p := range ports {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if c, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(p))); err == nil {
+				c.Close()
+				ok[i] = true
+			}
+		}()
+	}
+	wg.Wait()
+	var out []int
+	for i, p := range ports {
+		if ok[i] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// runSSH runs cmd on the device over SSH with this app's key. The host key is
 // pinned on first use; a changed key is refused until an admin clears it.
-func shutdown(d Device, signer ssh.Signer, pin func(key string)) error {
+func runSSH(d Device, cmd string, signer ssh.Signer, pin func(key string)) error {
 	cfg := &ssh.ClientConfig{
 		User:    d.SSHUser,
 		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
@@ -174,8 +201,10 @@ func shutdown(d Device, signer ssh.Signer, pin func(key string)) error {
 		return err
 	}
 	defer sess.Close()
+	var stderr bytes.Buffer
+	sess.Stderr = &stderr
 	done := make(chan error, 1)
-	go func() { done <- sess.Run(cmp(d.ShutdownCmd, defaultShutdown)) }()
+	go func() { done <- sess.Run(cmd) }()
 	select {
 	case err = <-done:
 	case <-time.After(15 * time.Second):
@@ -185,10 +214,33 @@ func shutdown(d Device, signer ssh.Signer, pin func(key string)) error {
 	if err == nil || errors.As(err, &missing) || errors.Is(err, io.EOF) {
 		return nil // the machine went down before answering
 	}
+	if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		return errors.New(trim(msg, 200))
+	}
 	return err
 }
 
-const defaultShutdown = "sudo shutdown -h now"
+const (
+	defaultShutdown = "sudo shutdown -h now"
+	suggestReboot   = "sudo shutdown -r now"
+	suggestSleep    = "sudo systemctl suspend"
+)
+
+// powerCmd is the command for a power action over SSH; empty when the device can't do it.
+func powerCmd(d Device, verb string) string {
+	if d.SSHUser == "" {
+		return ""
+	}
+	return map[string]string{"shutdown": cmp(d.ShutdownCmd, defaultShutdown), "reboot": d.RebootCmd, "sleep": d.SleepCmd}[verb]
+}
+
+// keyLine is the authorized_keys line for this app's key. Its forced command runs only the commands
+// WakeUpLan suggests, so even a leaked key can do no more than power the machine off, restart or suspend it.
+func keyLine(pub ssh.PublicKey) string {
+	allowed := strings.ReplaceAll(strings.Join([]string{defaultShutdown, suggestReboot, suggestSleep}, "|"), " ", `\ `)
+	return `restrict,command="case $SSH_ORIGINAL_COMMAND in ` + allowed + `) $SSH_ORIGINAL_COMMAND;; *) echo the authorized_keys line does not allow this command >&2; exit 1;; esac" ` +
+		strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " wakeuplan"
+}
 
 type found struct {
 	IP, MAC, Name string
@@ -281,7 +333,7 @@ func readARP() map[string]string {
 	return out
 }
 
-// pollStatus probes every device every 10 seconds until ctx ends.
+// pollStatus probes every device every 2 seconds until ctx ends.
 func (s *store) pollStatus(ctx context.Context) {
 	for {
 		s.mu.Lock()
@@ -292,26 +344,36 @@ func (s *store) pollStatus(ctx context.Context) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				up := alive(ctx, d.IP, probePorts, 1500*time.Millisecond)
+				ok := alive(ctx, d.IP, probePorts, 1500*time.Millisecond)
+				var open []int
+				if ok && len(d.Ports) > 0 {
+					open = openPorts(ctx, d.IP, d.Ports, 1500*time.Millisecond)
+				}
 				now := time.Now()
 				s.mu.Lock()
+				defer s.mu.Unlock()
 				st := s.status[d.ID]
-				st.Known, st.Up = true, up
-				if up {
-					st.Seen = now
+				if ok {
+					st.Up, st.Misses, st.Seen, st.Open = true, 0, now, open
+				} else if st.Misses++; st.Misses >= 2 || !st.Known {
+					st.Up, st.Open = false, nil
 				}
-				if st.Pending == "wake" && up || st.Pending == "shutdown" && !up || now.After(st.Until) {
+				st.Known = true
+				if !st.Up {
+					st.WentDown = true
+				}
+				if st.Pending == "wake" && st.Up || st.Pending == "reboot" && st.WentDown && st.Up ||
+					(st.Pending == "shutdown" || st.Pending == "sleep") && !st.Up || now.After(st.Until) {
 					st.Pending = ""
 				}
 				s.status[d.ID] = st
-				s.mu.Unlock()
 			}()
 		}
 		wg.Wait()
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(10 * time.Second):
+		case <-time.After(2 * time.Second):
 		}
 	}
 }
@@ -334,15 +396,26 @@ func (s *store) runSchedules(ctx context.Context) {
 				go s.doWake(d, "schedule")
 			}
 			if c, err := parseCron(d.ShutdownCron); err == nil && c.match(minute) && d.SSHUser != "" {
-				go s.doShutdown(d, "schedule")
+				go s.doPower(d, "schedule", "shutdown")
 			}
 		}
 	}
 }
 
+// errBusy refuses an action while the device is still following the last one.
+type errBusy string
+
+func (e errBusy) Error() string {
+	return map[string]string{"wake": "waking up", "shutdown": "shutting down", "reboot": "restarting", "sleep": "going to sleep"}[string(e)]
+}
+
 func (s *store) doWake(d Device, who string) error {
+	if busy, ok := s.claim(d.ID, "wake"); !ok {
+		return errBusy(busy)
+	}
 	err := wake(d)
 	if err != nil {
+		s.setPending(d.ID, "", 0)
 		s.logEvent(who, fmt.Sprintf("Couldn't wake %s: %v", d.Name, err), true)
 		return err
 	}
@@ -351,8 +424,15 @@ func (s *store) doWake(d Device, who string) error {
 	return nil
 }
 
-func (s *store) doShutdown(d Device, who string) error {
-	err := shutdown(d, s.signer, func(key string) {
+// powerWords are each SSH action's past tense and its failure, for the log.
+var powerWords = map[string][2]string{"shutdown": {"Shut down", "shut down"}, "reboot": {"Restarted", "restart"}, "sleep": {"Put to sleep", "put to sleep"}}
+
+// doPower runs a shutdown, reboot or sleep over SSH; the caller has checked that powerCmd isn't empty.
+func (s *store) doPower(d Device, who, verb string) error {
+	if busy, ok := s.claim(d.ID, verb); !ok {
+		return errBusy(busy)
+	}
+	err := runSSH(d, powerCmd(d, verb), s.signer, func(key string) {
 		s.edit(func() error {
 			for i := range s.Devices {
 				if s.Devices[i].ID == d.ID && s.Devices[i].HostKey == "" {
@@ -362,12 +442,18 @@ func (s *store) doShutdown(d Device, who string) error {
 			return nil
 		})
 	})
+	words := powerWords[verb]
 	if err != nil {
-		s.logEvent(who, fmt.Sprintf("Couldn't shut down %s: %v", d.Name, err), true)
+		s.setPending(d.ID, "", 0)
+		s.logEvent(who, fmt.Sprintf("Couldn't %s %s: %v", words[1], d.Name, err), true)
 		return err
 	}
-	s.setPending(d.ID, "shutdown", 3*time.Minute)
-	s.logEvent(who, "Shut down "+d.Name, false)
+	wait := 3 * time.Minute
+	if verb == "reboot" {
+		wait = 2 * time.Minute
+	}
+	s.setPending(d.ID, verb, wait)
+	s.logEvent(who, words[0]+" "+d.Name, false)
 	return nil
 }
 
