@@ -86,10 +86,10 @@ func resetPassword(st *store, name string) error {
 		return err
 	}
 	if st.editUser(name, func(*User) error { return nil }) != nil {
-		return st.addUser(name, pw, pw, true)
+		return st.addUser(name, "", pw, pw, true)
 	}
 	if err := st.setPassword(name, pw); err != nil {
 		return err
 	}
-	return st.editUser(name, func(u *User) error { u.TOTP, u.TOTPStep, u.Recovery = "", 0, nil; u.Gen++; return nil })
+	return st.editUser(name, func(u *User) error { u.TOTP, u.TOTPStep, u.Recovery, u.Sessions = "", 0, nil, nil; u.Gen++; return nil })
 }

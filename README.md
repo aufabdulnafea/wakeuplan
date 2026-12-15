@@ -8,7 +8,8 @@ It's one Go binary (~10 MB) with no database, built with htmx and Alpine.js.
 - **Live status**: every 10 s it tries common TCP ports. Needs no root or ICMP
 - **Network scan**: finds machines and their MACs on the local networks. Adding one takes a click
 - **Schedules**: a standard cron expression per device for waking and for shutting down
-- **Users**: admins manage everything; users can only wake and shut down. Two-factor (TOTP) and an activity log are built in
+- **Users**: admins manage everything; users can only wake and shut down. Two-factor (TOTP), sign-in with OpenID Connect or OAuth 2.0 providers (set up under Settings, linked per user under Account) and an activity log are built in
+- **Email**: set up your SMTP server under **Settings → Email**. Users with an email address (under **Account**) can reset a forgotten password by email and are told when their password changes. Admins can get an email for failed actions, or for all activity
 
 ## Run
 
@@ -59,11 +60,13 @@ Schedules use cron syntax (`minute hour day month weekday`) in the server's time
 ## Security
 
 - Passwords are stored as bcrypt hashes. Login and 2FA attempts are rate limited per IP and per account
-- Sessions are HMAC-signed `HttpOnly`, `SameSite=Strict` cookies. A session ends when the password changes or on "log out everywhere"
+- Sessions are HMAC-signed `HttpOnly`, `SameSite=Strict` cookies, each also listed on the server: Account shows every session and can log out any of them. Changing the password ends them all
+- Provider sign-in uses the authorization code flow with PKCE and a signed state cookie. A provider account logs in only as the user who linked it, and 2FA is still asked for
 - Cross-site requests are blocked with Go's `CrossOriginProtection`
 - The CSP is strict and allows no inline script or style. Alpine runs from its CSP build
 - No shell runs on the server: commands run only on the target, over SSH
-- The data file holds the session secret and the SSH key, so it's written `0600`
+- The data file holds the session secret, the SSH key and the SMTP password, so it's written `0600`
+- Password-reset links expire after an hour and stop working once used. They point to the address set under Settings → Email, never to the request's `Host`. The form gives the same answer for unknown accounts, and it is rate limited
 - Put it behind HTTPS (Caddy, Traefik…) with `-trust-proxy` if you expose it beyond your LAN
 
 Auth is adapted from [Upbeat](https://github.com/aufabdulnafea/upbeat).

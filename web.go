@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"html/template"
 	"log"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -32,6 +34,11 @@ type server struct {
 	lim        limiter
 	trustProxy bool
 	setupCode  string // needed to create the first account
+
+	scanMu   sync.Mutex
+	scanDone chan struct{} // closed when the running scan ends; nil while none runs
+	scanRes  []found       // the last finished scan, kept so leaving the page loses nothing
+	scanAt   time.Time
 }
 
 type page struct {
@@ -42,14 +49,18 @@ type page struct {
 	TOTPQR              template.URL // the same secret as a QR code
 	Codes               []string     // recovery codes, shown once
 
-	Cards   []card
-	Dev     Device // the device form
-	New     bool
-	Found   []found
-	Users   []User
-	Log     []Event
-	PubKey  string
-	Scanned bool
+	Cards     []card
+	Dev       Device // the device form
+	New       bool   // device form: adding; settings: reopen the add-user popup
+	Found     []found
+	Users     []User
+	Log       []Event
+	PubKey    string
+	ScannedAt time.Time // when .Found was scanned; zero before the first scan
+	Scanning  bool
+	Mail      Mail       // the SMTP password is never set here: see pubMail
+	Providers []Provider // sign-in providers, without secrets: see providers
+	AppURL    string     // settings: a guess at the app's address, only as a placeholder
 }
 
 type card struct {
@@ -57,6 +68,47 @@ type card struct {
 	status
 	NextWake, NextShutdown time.Time
 }
+
+// initials gives an avatar's letters: "jane.doe" is "JD", "admin" is "A".
+func initials(name string) string {
+	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '_' || r == '-' })
+	out := ""
+	for _, p := range parts[:min(len(parts), 2)] {
+		out += strings.ToUpper(string([]rune(p)[:1]))
+	}
+	return out
+}
+
+// agent names a browser from its User-Agent, like "Firefox on Linux".
+func agent(ua string) string {
+	name := func(pairs ...string) string {
+		for i := 0; i < len(pairs); i += 2 {
+			if strings.Contains(ua, pairs[i]) {
+				return pairs[i+1]
+			}
+		}
+		return ""
+	}
+	b := name("Edg/", "Edge", "OPR/", "Opera", "Firefox/", "Firefox", "Chrome/", "Chrome", "Safari/", "Safari")
+	o := name("Windows", "Windows", "Android", "Android", "iPhone", "iPhone", "iPad", "iPad", "Mac OS X", "macOS", "Linux", "Linux")
+	switch {
+	case b != "" && o != "":
+		return b + " on " + o
+	case b+o != "":
+		return b + o
+	}
+	return "Unknown browser"
+}
+
+// assetVersion changes with the static files, so a browser never pairs new pages with cached old CSS or JS.
+var assetVersion = func() string {
+	h := fnv.New32a()
+	for _, f := range []string{"static/app.css", "static/app.js"} {
+		b, _ := staticFS.ReadFile(f)
+		h.Write(b)
+	}
+	return strconv.FormatUint(uint64(h.Sum32()), 36)
+}()
 
 func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 	funcs := template.FuncMap{
@@ -73,6 +125,18 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 				return strconv.Itoa(int(d.Hours())) + "h ago"
 			}
 			return t.Format("Jan 2")
+		},
+		"initials": initials,
+		"agent":    agent,
+		"phone": func(ua string) bool {
+			return strings.Contains(ua, "Mobi") || strings.Contains(ua, "Android") || strings.Contains(ua, "iPad")
+		},
+		"assetv": func() string { return assetVersion },
+		// hue picks one of 8 avatar colours, the same one for a name every time.
+		"hue": func(name string) uint32 {
+			h := fnv.New32a()
+			h.Write([]byte(name))
+			return h.Sum32() % 8
 		},
 		"when": func(t time.Time) string {
 			if time.Until(t) < 24*time.Hour && t.Day() == time.Now().Day() {
@@ -93,12 +157,22 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 			http.Redirect(w, r, "/setup", http.StatusSeeOther)
 			return
 		}
-		s.render(w, r, http.StatusOK, "login", page{Title: "Log in"})
+		p := page{Title: "Log in", Mail: s.pubMail(), Providers: s.providers()}
+		if r.URL.Query().Get("ok") == "reset" {
+			p.Flash = "Password changed. Log in with your new password."
+		}
+		s.render(w, r, http.StatusOK, "login", p)
 	})
+	mux.HandleFunc("GET /forgot", s.forgot)
+	mux.HandleFunc("POST /forgot", s.forgot)
+	mux.HandleFunc("GET /reset", s.reset)
+	mux.HandleFunc("POST /reset", s.reset)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /setup", s.setup)
 	mux.HandleFunc("POST /setup", s.setup)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /oauth/{id}/start", s.oauthStart)
+	mux.HandleFunc("GET /oauth/{id}/callback", s.oauthCallback)
 
 	mux.HandleFunc("GET /{$}", s.auth(false, s.home))
 	mux.HandleFunc("GET /devices", s.auth(false, s.grid))
@@ -109,7 +183,9 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 	mux.HandleFunc("POST /devices", s.auth(true, s.saveDevice))
 	mux.HandleFunc("POST /devices/{id}", s.auth(true, s.saveDevice))
 	mux.HandleFunc("GET /scan", s.auth(true, func(w http.ResponseWriter, r *http.Request, u *User) {
-		s.render(w, r, http.StatusOK, "scan", page{Title: "Scan network", User: u})
+		p := s.scanPage(u)
+		p.Title = "Scan network"
+		s.render(w, r, http.StatusOK, "scan", p)
 	}))
 	mux.HandleFunc("POST /scan", s.auth(true, s.scan))
 	mux.HandleFunc("GET /settings", s.auth(true, s.settings))
@@ -127,14 +203,14 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 	return securityHeaders(http.NewCrossOriginProtection().Handler(limitBody(mux)))
 }
 
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
 		hd.Set("Content-Security-Policy", csp)
 		hd.Set("X-Content-Type-Options", "nosniff")
-		hd.Set("Referrer-Policy", "no-referrer")
+		hd.Set("Referrer-Policy", "same-origin") // not no-referrer: that makes browsers send "Origin: null" on form posts, failing the CSRF check over plain http
 		hd.Set("Cross-Origin-Opener-Policy", "same-origin")
 		hd.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.ServeHTTP(w, r)
@@ -355,20 +431,50 @@ func validate(d *Device, port string) error {
 	return nil
 }
 
+// scan starts a scan unless one is running (?join only waits for a running one) and answers with the
+// results. The scan runs on without the request, so leaving the page doesn't cancel it.
 func (s *server) scan(w http.ResponseWriter, r *http.Request, u *User) {
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
-	res := scan(ctx)
+	s.scanMu.Lock()
+	if s.scanDone == nil && !r.URL.Query().Has("join") {
+		done := make(chan struct{})
+		s.scanDone = done
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			res := scan(ctx)
+			cancel()
+			s.scanMu.Lock()
+			s.scanRes, s.scanAt, s.scanDone = res, time.Now(), nil
+			s.scanMu.Unlock()
+			close(done)
+		}()
+	}
+	done := s.scanDone
+	s.scanMu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	s.render(w, r, http.StatusOK, "found", s.scanPage(u))
+}
+
+// scanPage holds the last scan's results, each marked with the saved device it matches.
+func (s *server) scanPage(u *User) page {
+	s.scanMu.Lock()
+	p := page{User: u, Found: slices.Clone(s.scanRes), ScannedAt: s.scanAt, Scanning: s.scanDone != nil}
+	s.scanMu.Unlock()
 	s.st.mu.Lock()
-	for i := range res {
+	for i := range p.Found {
 		for _, d := range s.st.Devices {
-			if d.IP == res[i].IP || res[i].MAC != "" && strings.EqualFold(d.MAC, res[i].MAC) {
-				res[i].Known = d.Name
+			if d.IP == p.Found[i].IP || p.Found[i].MAC != "" && strings.EqualFold(d.MAC, p.Found[i].MAC) {
+				p.Found[i].Known = d.Name
 			}
 		}
 	}
 	s.st.mu.Unlock()
-	s.render(w, r, http.StatusOK, "found", page{User: u, Found: res, Scanned: true})
+	return p
 }
 
 func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
@@ -378,7 +484,10 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 		var err error
 		switch r.FormValue("action") {
 		case "add":
-			err = s.st.addUser(name, r.FormValue("password"), r.FormValue("password2"), r.FormValue("admin") != "")
+			err = errors.New("Enter an email address.")
+			if addr := strings.TrimSpace(r.FormValue("email")); addr != "" {
+				err = s.st.addUser(name, addr, r.FormValue("password"), r.FormValue("password2"), r.FormValue("admin") != "")
+			}
 			p.Flash = "Added " + name + "."
 		case "delete":
 			err = s.st.edit(func() error {
@@ -389,14 +498,60 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 				return nil
 			})
 			p.Flash = "Deleted " + name + "."
+		case "mail", "mail-test":
+			port, _ := strconv.Atoi(r.FormValue("port"))
+			m := Mail{Host: strings.TrimSpace(r.FormValue("host")), Port: port, User: strings.TrimSpace(r.FormValue("user")), Pass: r.FormValue("pass"),
+				From: strings.TrimSpace(r.FormValue("from")), URL: strings.TrimSpace(r.FormValue("url")), Notify: r.FormValue("notify")}
+			if r.FormValue("port") != "" && port == 0 {
+				m.Port = -1 // not a number: let checkMail say so
+			}
+			if err = checkMail(&m); err == nil {
+				err = s.st.edit(func() error {
+					if m.Pass == "" && m.Host == s.st.Mail.Host && m.User == s.st.Mail.User {
+						m.Pass = s.st.Mail.Pass // an empty field keeps the saved password
+					}
+					s.st.Mail = m
+					return nil
+				})
+			}
+			name, p.Flash = "", "Email settings saved."
+			if err == nil && r.FormValue("action") == "mail-test" {
+				switch {
+				case !m.On():
+					err = errors.New("Enter an SMTP server and sender first.")
+				case u.Email == "":
+					err = errors.New("Settings saved. Add your own email address under Account, then send a test.")
+				default:
+					err = m.send(u.Email, email{Subject: "WakeUpLan can send email", Preheader: "Your SMTP settings work.",
+						Tone: "ok", Badge: "Test email", Heading: "Email is working",
+						Body:   []string{"Good news: WakeUpLan can send email through your server. Password resets and notifications will arrive just like this one."},
+						Facts:  [][2]string{{"SMTP server", net.JoinHostPort(m.Host, strconv.Itoa(m.Port))}, {"Sender", m.From}, {"Notifications", map[string]string{"": "Off", "fail": "Failures only", "all": "All activity"}[m.Notify]}},
+						Button: "Open WakeUpLan", Link: m.URL})
+					if err != nil {
+						err = errors.New("Settings saved, but the test email failed: " + err.Error())
+					}
+					p.Flash = "Settings saved. A test email is on its way to " + u.Email + "."
+				}
+			}
+		case "provider":
+			err = s.saveProvider(Provider{Name: strings.TrimSpace(r.FormValue("pname")), Issuer: strings.TrimSpace(r.FormValue("issuer")),
+				AuthURL: strings.TrimSpace(r.FormValue("auth_url")), TokenURL: strings.TrimSpace(r.FormValue("token_url")), UserURL: strings.TrimSpace(r.FormValue("user_url")),
+				ClientID: strings.TrimSpace(r.FormValue("client_id")), Secret: strings.TrimSpace(r.FormValue("secret")), Scopes: strings.Join(strings.Fields(r.FormValue("scopes")), " ")})
+			name, p.Flash = strings.TrimSpace(r.FormValue("pname")), "Saved the sign-in provider."
+		case "provider-delete":
+			err = s.deleteProvider(r.FormValue("id"))
+			name, p.Flash = r.FormValue("id"), "Deleted the sign-in provider."
 		case "reset-2fa":
-			err = s.st.editUser(name, func(x *User) error { x.TOTP, x.TOTPStep, x.Recovery = "", 0, nil; x.Gen++; return nil })
+			err = s.st.editUser(name, func(x *User) error { x.TOTP, x.TOTPStep, x.Recovery, x.Sessions = "", 0, nil, nil; x.Gen++; return nil })
 			p.Flash = "Two-factor authentication is off for " + name + ". They can turn it on again under Account."
 		}
 		if err != nil {
 			p.Error, p.Flash = err.Error(), ""
+			p.New = r.FormValue("action") == "add" // reopens the add-user popup with the error in it
 		} else {
-			s.st.logEvent(u.Name, "Users: "+r.FormValue("action")+" "+name, false)
+			s.st.logEvent(u.Name, map[string]string{"add": "Added user ", "delete": "Deleted user ", "reset-2fa": "Reset two-factor for ",
+				"mail": "Changed the email settings", "mail-test": "Changed the email settings",
+				"provider": "Saved sign-in provider ", "provider-delete": "Deleted sign-in provider "}[r.FormValue("action")]+name, false)
 		}
 	}
 	s.st.mu.Lock()
@@ -404,6 +559,9 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 	p.Log = slices.Clone(s.st.Log)
 	s.st.mu.Unlock()
 	slices.Reverse(p.Log)
+	p.Mail = s.pubMail()
+	p.Providers = s.providers()
+	p.AppURL = s.baseURL(r)
 	p.PubKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.st.signer.PublicKey()))) + " wakeuplan"
 	s.render(w, r, http.StatusOK, "settings", p)
 }

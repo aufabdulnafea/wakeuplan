@@ -21,11 +21,28 @@ import (
 type User struct {
 	Name         string
 	PasswordHash string
-	Admin        bool     `json:",omitempty"`
-	TOTP         string   `json:",omitempty"` // base32 authenticator secret; empty = two-factor off
-	TOTPStep     int64    `json:",omitempty"` // last code's time step, so each code works only once
-	Recovery     []string `json:",omitempty"` // sha256 of unused 2FA recovery codes
-	Gen          int      `json:",omitempty"` // bumped by "log out everywhere": ends every session
+	Email        string    `json:",omitempty"` // for password resets and notifications
+	Admin        bool      `json:",omitempty"`
+	TOTP         string    `json:",omitempty"` // base32 authenticator secret; empty = two-factor off
+	TOTPStep     int64     `json:",omitempty"` // last code's time step, so each code works only once
+	Recovery     []string  `json:",omitempty"` // sha256 of unused 2FA recovery codes
+	Gen          int       `json:",omitempty"` // bumped on a 2FA reset by an admin: ends every session
+	Sessions     []Session `json:",omitempty"` // logged-in browsers; a cookie works only while its session is listed
+	Links        []Link    `json:",omitempty"` // sign-in provider accounts that log in as this user
+	Cur          string    `json:"-"`          // the request's own session ID, set by server.user
+}
+
+type Session struct {
+	ID        string // sha256 of the secret in the cookie
+	Created   time.Time
+	Seen      time.Time
+	IP, Agent string
+}
+
+type Link struct {
+	Provider string // Provider.ID
+	Subject  string // the provider's stable account ID
+	Label    string // an email or username, only to show
 }
 
 type Device struct {
@@ -50,11 +67,13 @@ type Event struct {
 }
 
 type Data struct {
-	Secret  string // signs sessions
-	SSHKey  string // PEM ed25519 private key used for shutdowns
-	Users   []User
-	Devices []Device
-	Log     []Event
+	Secret    string // signs sessions
+	SSHKey    string // PEM ed25519 private key used for shutdowns
+	Users     []User
+	Devices   []Device
+	Log       []Event
+	Mail      Mail
+	Providers []Provider `json:",omitempty"`
 }
 
 // status is what the poller saw; it lives only in memory.
@@ -171,6 +190,22 @@ func (s *store) logEvent(who, msg string, fail bool) {
 		if len(s.Log) > 200 {
 			s.Log = s.Log[len(s.Log)-200:]
 		}
+		return nil
+	})
+	go s.notifyAdmins(who, msg, fail)
+}
+
+// setEmail stores a user's email address; two users can't share one, so a reset by email finds one account.
+func (s *store) setEmail(name, addr string) error {
+	addr, err := checkEmail(addr)
+	if err != nil {
+		return err
+	}
+	return s.editUser(name, func(u *User) error {
+		if addr != "" && slices.ContainsFunc(s.Users, func(x User) bool { return x.Name != name && strings.EqualFold(x.Email, addr) }) {
+			return errors.New("Another user already has that email address.")
+		}
+		u.Email = addr
 		return nil
 	})
 }

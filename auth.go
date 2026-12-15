@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -44,9 +45,14 @@ func checkPassword(pw, pw2 string) error {
 }
 
 // addUser validates and stores a new user; the first user is always an admin.
-func (s *store) addUser(name, pw, pw2 string, admin bool) error {
+// The web forms require an email; only the command-line break-glass path passes none.
+func (s *store) addUser(name, addr, pw, pw2 string, admin bool) error {
 	if !userRe.MatchString(name) {
 		return errors.New("Username must be 2–32 letters, digits, dots, dashes or underscores.")
+	}
+	addr, err := checkEmail(addr)
+	if err != nil {
+		return err
 	}
 	if err := checkPassword(pw, pw2); err != nil {
 		return err
@@ -59,7 +65,10 @@ func (s *store) addUser(name, pw, pw2 string, admin bool) error {
 		if slices.ContainsFunc(s.Users, func(u User) bool { return strings.EqualFold(u.Name, name) }) {
 			return errors.New("That username is taken.")
 		}
-		s.Users = append(s.Users, User{Name: name, PasswordHash: string(hash), Admin: admin || len(s.Users) == 0})
+		if addr != "" && slices.ContainsFunc(s.Users, func(u User) bool { return strings.EqualFold(u.Email, addr) }) {
+			return errors.New("Another user already has that email address.")
+		}
+		s.Users = append(s.Users, User{Name: name, Email: addr, PasswordHash: string(hash), Admin: admin || len(s.Users) == 0})
 		return nil
 	})
 }
@@ -70,17 +79,15 @@ func (s *store) setPassword(name, pw string) error {
 	if err != nil {
 		return err
 	}
-	return s.editUser(name, func(x *User) error { x.PasswordHash = string(hash); return nil })
+	return s.editUser(name, func(x *User) error { x.PasswordHash, x.Sessions = string(hash), nil; return nil })
 }
 
-// tag binds a session to the password it was issued under and the user's session generation:
-// changing the password or "log out everywhere" ends every other session.
+// tag binds a signed token to the password it was issued under and the user's session generation.
 func (u User) tag() string {
 	sum := sha256.Sum256([]byte(u.PasswordHash + "|" + strconv.Itoa(u.Gen)))
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-// shortcut: stateless HMAC sessions; one stolen cookie can't be revoked alone. Changing the password or "log out everywhere" ends it.
 func (s *server) sign(name, tag string, exp time.Time) string {
 	v := []byte(name + "|" + strconv.FormatInt(exp.Unix(), 10) + "|" + tag)
 	mac := hmac.New(sha256.New, s.secret)
@@ -121,17 +128,47 @@ func cutLast(v string) (before, after string, ok bool) {
 	return v[:i], v[i+1:], true
 }
 
-// user returns a copy of the logged-in user, or nil.
+// user returns a copy of the logged-in user, or nil. The cookie holds "name/secret", and works only
+// while the secret's session is still listed for the user.
 func (s *server) user(r *http.Request) *User {
 	c, err := r.Cookie("session")
 	if err != nil {
 		return nil
 	}
-	name, tag, ok := s.unsign(c.Value)
-	if !ok {
+	val, tag, ok := s.unsign(c.Value)
+	name, sid, ok2 := strings.Cut(val, "/")
+	if !ok || !ok2 {
 		return nil
 	}
-	return s.lookup(name, tag)
+	u := s.lookup(name, tag)
+	if u == nil {
+		return nil
+	}
+	u.Cur = hashToken(sid)
+	i := slices.IndexFunc(u.Sessions, func(x Session) bool { return x.ID == u.Cur })
+	if i < 0 {
+		return nil
+	}
+	if time.Since(u.Sessions[i].Seen) > 5*time.Minute { // saved at most every 5 minutes, not on every poll
+		now, ip, agent := time.Now(), s.clientIP(r), trim(r.UserAgent(), 300)
+		s.st.editUser(name, func(x *User) error {
+			for j := range x.Sessions {
+				if x.Sessions[j].ID == u.Cur {
+					x.Sessions[j].Seen, x.Sessions[j].IP, x.Sessions[j].Agent = now, ip, agent
+				}
+			}
+			x.Sessions = slices.DeleteFunc(x.Sessions, func(x Session) bool { return now.Sub(x.Created) > sessionTTL })
+			return nil
+		})
+	}
+	return u
+}
+
+func trim(v string, n int) string {
+	if len(v) > n {
+		return v[:n]
+	}
+	return v
 }
 
 // fromToken checks a 2FA token: purpose prefix, signature, expiry and unchanged password.
@@ -159,25 +196,44 @@ func (s *server) lookup(name, tag string) *User {
 	return nil
 }
 
+// startSession lists a new session for the user and gives this browser its cookie.
 func (s *server) startSession(w http.ResponseWriter, r *http.Request, name string) {
-	s.st.mu.Lock()
+	sid, now := newToken(), time.Now()
 	tag := ""
-	if i := slices.IndexFunc(s.st.Users, func(u User) bool { return u.Name == name }); i >= 0 {
-		tag = s.st.Users[i].tag()
-	}
-	s.st.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "session", Value: s.sign(name, tag, time.Now().Add(sessionTTL)), Path: "/",
+	s.st.editUser(name, func(x *User) error {
+		x.Sessions = slices.DeleteFunc(x.Sessions, func(x Session) bool { return now.Sub(x.Created) > sessionTTL })
+		if len(x.Sessions) >= 50 { // keep the list bounded: drop the oldest
+			x.Sessions = x.Sessions[len(x.Sessions)-49:]
+		}
+		x.Sessions = append(x.Sessions, Session{ID: hashToken(sid), Created: now, Seen: now, IP: s.clientIP(r), Agent: trim(r.UserAgent(), 300)})
+		tag = x.tag()
+		return nil
+	})
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: s.sign(name+"/"+sid, tag, now.Add(sessionTTL)), Path: "/",
 		MaxAge: int(sessionTTL.Seconds()), HttpOnly: true, Secure: s.https(r), SameSite: http.SameSiteStrictMode})
 }
 
+// endSessions removes the user's sessions with the given IDs.
+func (s *server) endSessions(name string, ids ...string) error {
+	return s.st.editUser(name, func(x *User) error {
+		x.Sessions = slices.DeleteFunc(x.Sessions, func(x Session) bool { return slices.Contains(ids, x.ID) })
+		return nil
+	})
+}
+
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if u := s.user(r); u != nil {
+		s.endSessions(u.Name, u.Cur)
+	}
 	http.SetCookie(w, &http.Cookie{Name: "session", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.https(r), SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	fail := func(code int, msg string) { s.render(w, r, code, "login", page{Title: "Log in", Error: msg}) }
+	fail := func(code int, msg string) {
+		s.render(w, r, code, "login", page{Title: "Log in", Error: msg, Mail: s.pubMail()})
+	}
 	if s.lim.blocked(ip) {
 		fail(http.StatusTooManyRequests, "Too many attempts. Try again in a few minutes.")
 		return
@@ -203,18 +259,18 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	name := strings.TrimSpace(r.FormValue("username"))
+	name := strings.TrimSpace(r.FormValue("username")) // a username or an email address
 	s.st.mu.Lock()
-	i := slices.IndexFunc(s.st.Users, func(u User) bool { return u.Name == name })
+	i := slices.IndexFunc(s.st.Users, func(u User) bool { return u.Name == name || u.Email != "" && strings.EqualFold(u.Email, name) })
 	hash, totp, tag := dummyHash, "", ""
 	if i >= 0 {
-		hash, totp, tag = []byte(s.st.Users[i].PasswordHash), s.st.Users[i].TOTP, s.st.Users[i].tag()
+		name, hash, totp, tag = s.st.Users[i].Name, []byte(s.st.Users[i].PasswordHash), s.st.Users[i].TOTP, s.st.Users[i].tag()
 	}
 	s.st.mu.Unlock()
 	if bcrypt.CompareHashAndPassword(hash, []byte(r.FormValue("password"))) != nil || i < 0 {
 		s.lim.fail(ip)
 		log.Printf("login failed for %q from %s", name, ip)
-		fail(http.StatusUnauthorized, "Wrong username or password.")
+		fail(http.StatusUnauthorized, "Wrong username, email or password.")
 		return
 	}
 	if totp != "" {
@@ -250,8 +306,12 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnauthorized, "setup", p)
 		return
 	}
-	name := r.FormValue("username")
-	if err := s.st.addUser(name, r.FormValue("password"), r.FormValue("password2"), true); err != nil {
+	name, addr := r.FormValue("username"), strings.TrimSpace(r.FormValue("email"))
+	err := errors.New("Enter an email address.")
+	if addr != "" {
+		err = s.st.addUser(name, addr, r.FormValue("password"), r.FormValue("password2"), true)
+	}
+	if err != nil {
 		p.Error = err.Error()
 		s.render(w, r, http.StatusBadRequest, "setup", p)
 		return
@@ -268,12 +328,13 @@ func (s *server) noUsers() bool {
 }
 
 func (s *server) account(w http.ResponseWriter, r *http.Request, u *User) {
-	p := page{Title: "Account", User: u}
+	p := page{Title: "Account", User: u, Providers: s.providers()}
 	if r.Method == http.MethodGet {
 		if r.URL.Query().Has("2fa") && u.TOTP == "" {
 			s.totpSetup(&p, newTOTPSecret())
 		}
-		p.Flash = map[string]string{"password": "Password changed.", "2fa-off": "Two-factor authentication is off.", "logout-all": "Logged out everywhere else."}[r.URL.Query().Get("ok")]
+		p.Flash = map[string]string{"password": "Password changed.", "2fa-off": "Two-factor authentication is off.", "logout-all": "Logged out everywhere else.", "email": "Email address saved.",
+			"revoke": "Logged out the selected sessions.", "unlink": "Sign-in unlinked.", "linked": "Sign-in linked. You can now log in with it."}[r.URL.Query().Get("ok")]
 		s.render(w, r, http.StatusOK, "account", p)
 		return
 	}
@@ -329,14 +390,27 @@ func (s *server) account(w http.ResponseWriter, r *http.Request, u *User) {
 			err = s.st.editUser(u.Name, func(x *User) error { x.TOTP, x.TOTPStep, x.Recovery = "", 0, nil; return nil })
 		}
 		done = "2fa-off"
-	case "logout-all":
-		if err = current(); err == nil {
-			err = s.st.editUser(u.Name, func(x *User) error { x.Gen++; return nil })
-		}
-		if err == nil {
-			s.startSession(w, r, u.Name) // this browser stays in
-		}
+	case "logout-all": // ending sessions only takes access away, so it needs no password
+		err = s.st.editUser(u.Name, func(x *User) error {
+			x.Sessions = slices.DeleteFunc(x.Sessions, func(x Session) bool { return x.ID != u.Cur })
+			return nil
+		})
 		done = "logout-all"
+	case "revoke":
+		ids := r.Form["sid"]
+		if len(ids) == 0 {
+			err = errors.New("Select the sessions to log out.")
+		} else if err = s.endSessions(u.Name, ids...); err == nil && slices.Contains(ids, u.Cur) {
+			s.logout(w, r) // this browser was one of them
+			return
+		}
+		done = "revoke"
+	case "unlink":
+		err = s.st.editUser(u.Name, func(x *User) error {
+			x.Links = slices.DeleteFunc(x.Links, func(l Link) bool { return l.Provider == r.FormValue("provider") })
+			return nil
+		})
+		done = "unlink"
 	default:
 		if err = checkPassword(r.FormValue("new"), r.FormValue("new2")); err == nil {
 			err = current()
@@ -346,8 +420,14 @@ func (s *server) account(w http.ResponseWriter, r *http.Request, u *User) {
 		}
 		if err == nil {
 			s.startSession(w, r, u.Name) // keep this browser logged in; all others are now out
+			s.st.mailUser(u.Name, passwordChangedEmail(u.Name, ip))
 		}
 		done = "password"
+	case "email":
+		if err = current(); err == nil {
+			err = s.st.setEmail(u.Name, strings.TrimSpace(r.FormValue("email")))
+		}
+		done = "email"
 	}
 	if err != nil {
 		p.Error = err.Error()
@@ -355,6 +435,88 @@ func (s *server) account(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	http.Redirect(w, r, "/account?ok="+done, http.StatusSeeOther)
+}
+
+// pubMail is the email setup for pages: the SMTP password itself never goes into one.
+func (s *server) pubMail() Mail {
+	m := s.st.mail()
+	if m.Pass != "" {
+		m.Pass = "set"
+	}
+	return m
+}
+
+const resetTTL = time.Hour
+
+// forgot emails a password-reset link. It answers the same whether or not the account exists, and
+// counts every request against the IP, so it can't be used to find accounts or to flood a mailbox.
+func (s *server) forgot(w http.ResponseWriter, r *http.Request) {
+	p := page{Title: "Reset password", Mail: s.pubMail()}
+	if r.Method == http.MethodGet || !p.Mail.On() {
+		s.render(w, r, http.StatusOK, "forgot", p)
+		return
+	}
+	ip := s.clientIP(r)
+	if s.lim.blocked(ip) {
+		p.Error = "Too many attempts. Try again in a few minutes."
+		s.render(w, r, http.StatusTooManyRequests, "forgot", p)
+		return
+	}
+	s.lim.fail(ip)
+	who := strings.TrimSpace(r.FormValue("who"))
+	s.st.mu.Lock()
+	i := slices.IndexFunc(s.st.Users, func(u User) bool {
+		return u.Email != "" && (u.Name == who || strings.EqualFold(u.Email, who))
+	})
+	var name, tag string
+	if i >= 0 {
+		name, tag = s.st.Users[i].Name, s.st.Users[i].tag()
+	}
+	s.st.mu.Unlock()
+	if i >= 0 {
+		// The token is bound to the current password, so it stops working once used.
+		link := p.Mail.URL + "/reset?t=" + url.QueryEscape(s.sign("reset:"+name, tag, time.Now().Add(resetTTL)))
+		s.st.mailUser(name, email{Subject: "Reset your WakeUpLan password", Preheader: "This link works for one hour, once.",
+			Badge: "Password reset", Heading: "Reset your password",
+			Body:   []string{"Hi " + name + ", someone asked to reset the password for your WakeUpLan account. If it was you, choose a new one below. The link works for one hour, and only once."},
+			Facts:  [][2]string{{"Account", name}, {"Requested from", ip}, {"When", time.Now().Format("Mon, Jan 2 2006 at 15:04 MST")}},
+			Button: "Choose a new password", Link: link,
+			Note: "Didn't ask for this? Ignore this email: your password stays the same. Two-factor authentication, if it's on, is still needed to log in."})
+		log.Printf("password reset requested for %q from %s", name, ip)
+	}
+	p.Flash = "If that account has an email address, a reset link is on its way. Check your inbox."
+	s.render(w, r, http.StatusOK, "forgot", p)
+}
+
+// reset sets a new password from an emailed link.
+func (s *server) reset(w http.ResponseWriter, r *http.Request) {
+	tok := r.FormValue("t")
+	u := s.fromToken(tok, "reset:")
+	p := page{Title: "Choose a new password", Token: tok}
+	if u == nil {
+		p.Token = "" // the page offers a new link instead of the form
+		p.Error = "This reset link has expired or was already used. Ask for a new one."
+		s.render(w, r, http.StatusGone, "reset", p)
+		return
+	}
+	if r.Method == http.MethodGet {
+		s.render(w, r, http.StatusOK, "reset", p)
+		return
+	}
+	err := checkPassword(r.FormValue("password"), r.FormValue("password2"))
+	if err == nil {
+		err = s.st.setPassword(u.Name, r.FormValue("password"))
+	}
+	if err != nil {
+		p.Error = err.Error()
+		s.render(w, r, http.StatusBadRequest, "reset", p)
+		return
+	}
+	ip := s.clientIP(r)
+	log.Printf("password reset for %q from %s", u.Name, ip)
+	s.st.logEvent(u.Name, "Reset their password by email", false)
+	s.st.mailUser(u.Name, passwordChangedEmail(u.Name, ip))
+	http.Redirect(w, r, "/login?ok=reset", http.StatusSeeOther)
 }
 
 func (s *server) totpSetup(p *page, secret string) {

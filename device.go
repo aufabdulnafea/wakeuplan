@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,7 +68,7 @@ func localNets() []netip.Prefix {
 	var out []netip.Prefix
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || !physical(i.Name) {
 			continue
 		}
 		addrs, _ := i.Addrs()
@@ -80,6 +81,26 @@ func localNets() []netip.Prefix {
 		}
 	}
 	return out
+}
+
+// physical says whether a network interface sits on real hardware (eth0, wlan0), directly or through a
+// bridge, bond or VLAN on top of one. Docker's and libvirt's bridges and veth pairs are virtual.
+// On systems without /sys/class/net every interface counts.
+func physical(name string) bool {
+	dir := "/sys/class/net/" + name
+	if _, err := os.Stat("/sys/class/net"); err != nil {
+		return true
+	}
+	if _, err := os.Stat(dir + "/device"); err == nil {
+		return true
+	}
+	lower, _ := filepath.Glob(dir + "/lower_*") // a bridge's ports, a bond's or VLAN's parent
+	for _, l := range lower {
+		if physical(strings.TrimPrefix(filepath.Base(l), "lower_")) {
+			return true
+		}
+	}
+	return false
 }
 
 func localBroadcasts() []string {
@@ -179,9 +200,12 @@ type found struct {
 func scan(ctx context.Context) []found {
 	nets := localNets()
 	self := map[netip.Addr]bool{}
-	var hosts []netip.Addr
 	for _, p := range nets {
 		self[p.Addr()] = true
+	}
+	var hosts []netip.Addr
+	seen := map[netip.Addr]bool{} // several addresses on one network would list each host once per address
+	for _, p := range nets {
 		if p.Bits() < 22 {
 			p = netip.PrefixFrom(p.Addr(), 22)
 		}
@@ -190,7 +214,8 @@ func scan(ctx context.Context) []found {
 		}
 		last := lastAddr(p)
 		for a := p.Masked().Addr().Next(); a.Less(last); a = a.Next() {
-			if a != p.Addr() {
+			if !self[a] && !seen[a] {
+				seen[a] = true
 				hosts = append(hosts, a)
 			}
 		}

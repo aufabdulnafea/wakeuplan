@@ -2,14 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}],"allowEval":false,"includeIndicatorStyles":false,"historyCacheSize":0}'>
 <title>{{.Title}} · WakeUpLan</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="WakeUpLan">
+<link rel="stylesheet" href="/static/app.css?v={{assetv}}">
 <script src="/static/htmx.min.js" defer></script>
-<script src="/static/app.js" defer></script>
+<script src="/static/app.js?v={{assetv}}"></script><!-- not deferred: sets the theme before first paint -->
 <script src="/static/alpine.min.js" defer></script>
 </head>
 <body>{{end}}
@@ -24,39 +32,52 @@
 </body>
 </html>{{end}}
 
-{{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="M16 8v8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M11 11.5a7 7 0 1 0 10 0" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>{{end}}
+{{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor" fill-opacity=".14"/><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M16 8.5v6.5"/><path d="M11.4 11.2a7 7 0 1 0 9.2 0"/></g></svg>{{end}}
 
 {{define "nav"}}
 <header class="top"><div class="wrap">
   <a class="brand" href="/">{{template "logo"}}<span>WakeUp<b>Lan</b></span></a>
   <nav>
-    <a href="/" {{if eq .Title "Devices"}}aria-current="page"{{end}}>Devices</a>
-    {{if .User.Admin}}<a href="/scan" {{if eq .Title "Scan network"}}aria-current="page"{{end}}>Scan</a>
-    <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{end}}>Settings</a>{{end}}
-    <a href="/account" {{if eq .Title "Account"}}aria-current="page"{{end}}>Account</a>
+    <a href="/" {{if eq .Title "Devices"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">Devices</span></a>
+    {{if .User.Admin}}<a href="/scan" {{if eq .Title "Scan network"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl">Scan</span></a>
+    <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span class="lbl">Settings</span></a>{{end}}
+    <a href="/account" {{if eq .Title "Account"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="lbl">Account</span></a>
   </nav>
-  <form method="post" action="/logout"><button class="btn ghost icon" title="Log out" aria-label="Log out"><svg class="ico" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button></form>
+  <div class="tools">
+    {{template "thememenu"}}
+    <form method="post" action="/logout"><button class="btn ghost icon" title="Log out" aria-label="Log out"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button></form>
+  </div>
 </div></header>{{end}}
+
+{{define "thememenu"}}<details class="menu theme">
+      <summary class="btn ghost icon" title="Theme" aria-label="Theme"><svg class="ico i-sys" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ico i-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ico i-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></summary>
+      <div class="menulist" role="menu" aria-label="Theme"><button type="button" role="menuitemradio" data-theme-set="light"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light<svg class="ico tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button><button type="button" role="menuitemradio" data-theme-set="dark"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark<svg class="ico tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button><button type="button" role="menuitemradio" data-theme-set="system"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System<svg class="ico tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button></div>
+    </details>{{end}}
+
+{{define "authbrand"}}<div class="authtools">{{template "thememenu"}}</div>
+  <div class="authbrand">{{template "logo"}}<span class="brand">WakeUp<b>Lan</b></span></div>{{end}}
 
 {{define "msgs"}}{{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}{{if .Flash}}<p class="msg ok" role="status">{{.Flash}}</p>{{end}}{{end}}
 
 {{define "login"}}{{template "head" .}}
 <main class="auth">
-  {{template "logo"}}
+  {{template "authbrand"}}
   <h1>Welcome back</h1>
   <p class="muted">Log in to wake your machines.</p>
   <form class="card pad stack" method="post" action="/login">
     {{template "msgs" .}}
-    <label>Username <input name="username" autocomplete="username" required autofocus></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <label>Username or email <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
+    <label><span class="labelrow">Password{{if .Mail.On}}<a href="/forgot">Forgot password?</a>{{end}}</span><span class="pw" x-data="reveal"><input name="password" type="password" x-bind:type="type" autocomplete="current-password" required><button type="button" class="peek" x-on:click="toggle()" x-bind:aria-pressed="shown" aria-label="Show password" title="Show password"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m3 3 18 18"/></svg></button></span></label>
     <button class="btn primary block">Log in</button>
+    {{if .Providers}}<p class="or" role="separator">or</p>
+    {{range .Providers}}<a class="btn ghost block" href="/oauth/{{.ID}}/start"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M17 6l2.5 2.5M14.5 8.5 16.5 10.5"/></svg>Continue with {{.Name}}</a>{{end}}{{end}}
   </form>
 </main>
 {{template "foot" .}}{{end}}
 
 {{define "login2fa"}}{{template "head" .}}
 <main class="auth">
-  {{template "logo"}}
+  {{template "authbrand"}}
   <h1>Two-factor check</h1>
   <p class="muted">Enter the 6-digit code from your authenticator app, or a recovery code.</p>
   <form class="card pad stack" method="post" action="/login">
@@ -69,15 +90,48 @@
 </main>
 {{template "foot" .}}{{end}}
 
+{{define "forgot"}}{{template "head" .}}
+<main class="auth">
+  {{template "authbrand"}}
+  <h1>Reset your password</h1>
+  {{if .Mail.On}}<p class="muted">Enter your username or email address. We'll email you a link to choose a new password.</p>
+  <form class="card pad stack" method="post" action="/forgot">
+    {{template "msgs" .}}
+    {{if not .Flash}}<label>Username or email <input name="who" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
+    <button class="btn primary block">Send reset link</button>{{end}}
+    <a class="btn ghost block" href="/login">Back to log in</a>
+  </form>
+  {{else}}<p class="muted">Email isn't set up on this server, so passwords can't be reset by email. Ask an admin to reset it, or to set up email under Settings.</p>
+  <a class="btn ghost" href="/login">Back to log in</a>{{end}}
+</main>
+{{template "foot" .}}{{end}}
+
+{{define "reset"}}{{template "head" .}}
+<main class="auth">
+  {{template "authbrand"}}
+  <h1>Choose a new password</h1>
+  <p class="muted">This logs you out everywhere else.</p>
+  <form class="card pad stack" method="post" action="/reset">
+    {{template "msgs" .}}
+    {{if .Token}}<input type="hidden" name="t" value="{{.Token}}">
+    <label>New password <input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required autofocus><span class="hint">At least 10 characters.</span></label>
+    <label>Repeat new password <input name="password2" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+    <button class="btn primary block">Change password</button>{{else}}
+    <a class="btn primary block" href="/forgot">Get a new link</a>{{end}}
+  </form>
+</main>
+{{template "foot" .}}{{end}}
+
 {{define "setup"}}{{template "head" .}}
 <main class="auth">
-  {{template "logo"}}
+  {{template "authbrand"}}
   <h1>Set up WakeUpLan</h1>
   <p class="muted">Create the admin account. The setup code is printed in the server log.</p>
   <form class="card pad stack" method="post" action="/setup">
     {{template "msgs" .}}
     <label>Setup code <input name="code" class="mono" autocomplete="off" required autofocus></label>
     <label>Username <input name="username" autocomplete="username" pattern="[A-Za-z0-9_.\-]{2,32}" required></label>
+    <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" placeholder="jane@example.com" required></label>
     <label>Password <input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required><span class="hint">At least 10 characters.</span></label>
     <label>Repeat password <input name="password2" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
     <button class="btn primary block">Create account</button>
@@ -90,8 +144,8 @@
   <div class="pagehead">
     <div><h1>Devices</h1><p class="muted">Wake, shut down and schedule the machines on your network.</p></div>
     {{if .User.Admin}}<div class="row">
-      <a class="btn ghost" href="/scan"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Scan</a>
-      <button class="btn primary" hx-get="/devices/new" hx-target="#modal-body"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add device</button>
+      <a class="btn ghost" href="/scan"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl">Scan</span></a>
+      <button class="btn primary" hx-get="/devices/new" hx-target="#modal-body"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">Add device</span></button>
     </div>{{end}}
   </div>
   <section id="grid" hx-get="/devices" hx-trigger="every 5s, refresh from:body" hx-swap="innerHTML">{{template "cards" .}}</section>
@@ -124,10 +178,10 @@
     {{if not .NextShutdown.IsZero}}<span class="chip" title="Shutdown schedule: {{.ShutdownCron}}"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Off {{when .NextShutdown}}</span>{{end}}
   </div>{{end}}
   <footer>
-    <button class="btn primary" hx-post="/devices/{{.ID}}/wake" hx-swap="none" hx-disabled-elt="this"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg>Wake</button>
+    {{if not .Up}}<button class="btn primary" hx-post="/devices/{{.ID}}/wake" hx-swap="none" hx-disabled-elt="this"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg><span class="lbl">Wake</span></button>{{end}}
     {{if .SSHUser}}<span class="confirm" x-data="confirm" x-on:click.outside="close()" x-on:keydown.escape="close()" x-bind:data-armed="open">
-      <button type="button" class="btn ghost" x-show="!open" x-on:click="toggle()">Shut down</button>
-      <span class="row" x-show="open" x-cloak><button class="btn danger" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()">Shut down</button><button type="button" class="btn ghost icon" x-on:click="close()" title="Keep it on" aria-label="Keep it on"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></span>
+      <button type="button" class="btn ghost" x-show="!open" x-on:click="toggle()"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">Shut down</span></button>
+      <span class="row" x-show="open" x-cloak><button class="btn danger" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">Shut down</span></button><button type="button" class="btn ghost icon" x-on:click="close()" title="Keep it on" aria-label="Keep it on"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></span>
     </span>{{end}}
     {{if $.User.Admin}}<button class="btn ghost icon end" hx-get="/devices/{{.ID}}/edit" hx-target="#modal-body" title="Edit {{.Name}}" aria-label="Edit {{.Name}}"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>{{end}}
   </footer>
@@ -181,13 +235,16 @@
 {{define "scan"}}{{template "head" .}}{{template "nav" .}}
 <main class="wrap">
   <div class="pagehead"><div><h1>Scan network</h1><p class="muted">Find the machines on this server's local networks and add them in one click.</p></div></div>
-  <div class="card pad scanbox">
-    <div class="radar" aria-hidden="true"><i></i><i></i><i></i></div>
-    <div class="grow"><h2>Look for devices</h2><p class="muted">Touches every address of each local network once (up to a /22). Takes a few seconds.</p></div>
-    <button class="btn primary" hx-post="/scan" hx-target="#found" hx-indicator="#scanbox" hx-disabled-elt="this"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Scan now</button>
+  <div id="scanbox" class="card pad scanbox" aria-live="polite">
+    <div class="radar" aria-hidden="true"><span class="waves"><i></i><i></i><i></i></span></div>
+    <div class="grow">
+      <h2 class="swap"><span class="idle">Look for devices</span><span class="busy">Scanning…</span></h2>
+      <p class="muted swap"><span class="idle">Touches every address of each local network once (up to a /22). Takes a few seconds.</span><span class="busy">Knocking on every address. Results appear here as soon as it's done.</span></p>
+      <div class="scanbar" aria-hidden="true"></div>
+    </div>
+    <button class="btn primary" hx-post="/scan" hx-target="#found" hx-indicator="#scanbox" hx-disabled-elt="this"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl swap"><span class="idle">Scan now</span><span class="busy">Scanning…</span></span></button>
   </div>
-  <div id="scanbox" class="indicator"><span class="spinner"></span>Scanning…</div>
-  <div id="found"></div>
+  <div id="found"{{if .Scanning}} hx-post="/scan?join" hx-trigger="load" hx-indicator="#scanbox"{{end}}>{{if and (not .Scanning) (not .ScannedAt.IsZero)}}{{template "found" .}}{{end}}</div>
 </main>
 {{template "foot" .}}{{end}}
 
@@ -203,47 +260,124 @@
     </tr>{{end}}</tbody>
   </table>
 </div>
-<p class="hint">Found {{len .Found}}. A MAC shows only for machines on the same network segment as this server.</p>
-{{else}}<div class="empty card"><h2>Nothing found</h2><p class="muted">Run WakeUpLan on the same network as your machines (in Docker: <code>network_mode: host</code>).</p></div>{{end}}{{end}}
+<p class="hint">Found {{len .Found}} {{ago .ScannedAt}}. A MAC shows only for machines on the same network segment as this server.</p>
+{{else}}<div class="empty card"><h2>Nothing found</h2><p class="hint">Scanned {{ago .ScannedAt}}.</p><p class="muted">Run WakeUpLan on the same network as your machines (in Docker: <code>network_mode: host</code>).</p></div>{{end}}{{end}}
+
+{{define "copyfield"}}<div class="cmd" x-data="copy"><pre x-ref="src" tabindex="0">{{.}}</pre><button type="button" class="copybtn" x-on:click="copy()" x-bind:data-done="done"><svg class="ico i-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg><svg class="ico i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg><span class="lbl" x-text="label">Copy</span></button></div>{{end}}
 
 {{define "settings"}}{{template "head" .}}{{template "nav" .}}
 <main class="wrap">
-  <div class="pagehead"><div><h1>Settings</h1><p class="muted">Shutdown access, users and recent activity.</p></div></div>
-  {{template "msgs" .}}
-  <section class="card pad stack">
-    <div><h2>SSH key for shutdowns</h2><p class="muted">WakeUpLan signs in to devices with this key. On each device, add it to <code>~/.ssh/authorized_keys</code> of the SSH user. The <code>restrict,command=…</code> prefix lets the key do nothing but shut down, even if it leaks.</p></div>
-    <div class="copy" x-data="copy"><pre x-ref="src">restrict,command="sudo shutdown -h now" {{.PubKey}}</pre><button type="button" class="btn sm" x-on:click="copy()" x-text="label">Copy</button></div>
-    <p class="hint">Then allow the shutdown without a password: <code>sudo visudo -f /etc/sudoers.d/wakeuplan</code> and add <code>USER ALL=(root) NOPASSWD: /usr/sbin/shutdown</code>. The host key is pinned on the first shutdown.</p>
+  <div class="pagehead"><div><h1>Settings</h1><p class="muted">Shutdown access, users, email, sign-in providers and recent activity.</p></div></div>
+  {{if not .New}}{{template "msgs" .}}{{end}}
+  <section class="card pad split">
+    <div class="sechead"><h2>Shutdown access</h2><p class="muted">WakeUpLan shuts a device down by signing in over SSH. Set this up once on each device you want to shut down.</p></div>
+    <ol class="steps">
+      <li>
+        <h3>Authorize WakeUpLan's key</h3>
+        <p class="muted">On the device, run this as the user WakeUpLan should sign in as. The key can only shut the device down, even if it leaks.</p>
+        <div class="sh">{{template "copyfield" (printf "mkdir -p -m 700 ~/.ssh && echo 'restrict,command=\"sudo shutdown -h now\" %s' >> ~/.ssh/authorized_keys" .PubKey)}}</div>
+        <details class="more"><summary>Add the key by hand instead</summary>{{template "copyfield" (printf "restrict,command=\"sudo shutdown -h now\" %s" .PubKey)}}<p class="hint">Paste it as one line into <code>~/.ssh/authorized_keys</code>.</p></details>
+      </li>
+      <li>
+        <h3>Allow the shutdown without a password</h3>
+        <p class="muted">Run this as the same user. It lets that user run <code>shutdown</code> through sudo, and nothing else.</p>
+        <div class="sh">{{template "copyfield" "echo \"$USER ALL=(root) NOPASSWD: /usr/sbin/shutdown\" | sudo tee /etc/sudoers.d/wakeuplan && sudo chmod 440 /etc/sudoers.d/wakeuplan"}}</div>
+      </li>
+      <li>
+        <h3>Enter the SSH user in WakeUpLan</h3>
+        <p class="muted">Edit the device under <a href="/">Devices</a> and fill in <b>SSH user</b>. The device's host key is remembered on the first shutdown.</p>
+      </li>
+    </ol>
   </section>
 
-  <section class="card pad stack">
-    <h2>Users</h2>
-    <div class="list"><table>
-      <thead><tr><th>Name</th><th>Role</th><th>Two-factor</th><th></th></tr></thead>
-      <tbody>{{range .Users}}<tr>
-        <td>{{.Name}}{{if eq .Name $.User.Name}} <span class="muted">(you)</span>{{end}}</td>
-        <td>{{if .Admin}}Admin{{else}}User{{end}}</td>
-        <td>{{if .TOTP}}<span class="chip ok">On</span>{{else}}<span class="chip">Off</span>{{end}}</td>
-        <td class="end">{{if ne .Name $.User.Name}}<form method="post" action="/settings" class="row end">
-          <input type="hidden" name="name" value="{{.Name}}">
-          {{if .TOTP}}<button class="btn sm ghost" name="action" value="reset-2fa">Reset 2FA</button>{{end}}
-          <span class="confirm" x-data="confirm" x-on:click.outside="close()"><button type="button" class="btn sm ghost danger-text" x-show="!open" x-on:click="toggle()">Delete</button><button class="btn sm danger" name="action" value="delete" x-show="open" x-cloak>Delete for good</button></span>
-        </form>{{end}}</td>
-      </tr>{{end}}</tbody>
-    </table></div>
-    <form method="post" action="/settings" class="adduser">
-      <input type="hidden" name="action" value="add">
-      <label>Username <input name="name" pattern="[A-Za-z0-9_.\-]{2,32}" autocomplete="off" required></label>
-      <label>Password <input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
-      <label>Repeat <input name="password2" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
-      <label class="check"><input type="checkbox" name="admin" value="1"> Admin</label>
-      <button class="btn primary">Add user</button>
+  <section class="card pad split">
+    <div class="sechead"><h2>Users</h2><p class="muted">Users can wake and shut down devices. Admins can also add devices, scan the network and manage users.</p></div>
+    <ul class="users">{{range .Users}}<li>
+      <span class="avatar av-{{hue .Name}}" aria-hidden="true">{{initials .Name}}</span>
+      <div class="who">
+        <div class="name"><b>{{.Name}}</b>{{if eq .Name $.User.Name}}<span class="you">You</span>{{end}}</div>
+        {{if .Email}}<div class="mail muted">{{.Email}}</div>{{end}}
+        <div class="badges">
+          {{if .Admin}}<span class="chip"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>Admin</span>{{else}}<span class="chip">User</span>{{end}}
+          {{if .TOTP}}<span class="chip ok"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>2FA on</span>{{else}}<span class="chip warn" title="Signs in with a password only">No 2FA</span>{{end}}
+        </div>
+      </div>
+      {{if ne .Name $.User.Name}}<form method="post" action="/settings" class="uact">
+        <input type="hidden" name="name" value="{{.Name}}">
+        {{if .TOTP}}<button class="btn sm ghost" name="action" value="reset-2fa" title="Turn off two-factor for {{.Name}}">Reset 2FA</button>{{end}}
+        <span class="confirm" x-data="confirm" x-on:click.outside="close()"><button type="button" class="btn sm ghost danger-text" x-show="!open" x-on:click="toggle()">Delete</button><button class="btn sm danger" name="action" value="delete" x-show="open" x-cloak>Delete {{.Name}}</button></span>
+      </form>{{end}}
+    </li>{{end}}
+    <li class="adder"><button type="button" data-dialog="adduser"><span class="plus" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Add user</button></li></ul>
+    <dialog id="adduser" class="sheet" aria-labelledby="adduser-h"{{if .New}} data-open{{end}}>
+      <form method="post" action="/settings" class="adduser">
+        <input type="hidden" name="action" value="add">
+        <div class="modalhead span"><h2 id="adduser-h">Add user</h2><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+        {{if .New}}<div class="span">{{template "msgs" .}}</div>{{end}}
+        <label>Username <input name="name" pattern="[A-Za-z0-9_.\-]{2,32}" title="2 to 32 letters, digits, dots, dashes or underscores" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus></label>
+        <fieldset class="seg"><legend>Role</legend><div class="segs">
+          <label><input type="radio" name="admin" value="" checked><span>User</span></label>
+          <label><input type="radio" name="admin" value="1"><span>Admin</span></label>
+        </div></fieldset>
+        <label class="span">Email <input name="email" type="email" autocomplete="off" maxlength="254" placeholder="jane@example.com" required></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+        <label>Repeat password <input name="password2" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+        <p class="hint span">At least 10 characters. They can turn on two-factor under Account.</p>
+        <div class="actions span"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Add user</button></div>
+      </form>
+    </dialog>
+  </section>
+
+  <section class="card pad split">
+    <div class="sechead"><h2>Email {{if .Mail.On}}<span class="chip ok">On</span>{{else}}<span class="chip">Off</span>{{end}}</h2><p class="muted">Send password-reset links and activity notifications through your own SMTP server.</p></div>
+    <form method="post" action="/settings" class="stack">
+      <div class="cols">
+        <label>SMTP server <input name="host" value="{{.Mail.Host}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="smtp.example.com"></label>
+        <label>Port <input name="port" type="number" min="1" max="65535" value="{{if .Mail.Port}}{{.Mail.Port}}{{else}}587{{end}}"></label>
+        <label><span>Username <span class="opt">optional</span></span><input name="user" value="{{.Mail.User}}" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label><span>Password <span class="opt">optional</span></span><input name="pass" type="password" autocomplete="new-password" placeholder="{{if .Mail.Pass}}Saved: leave empty to keep it{{end}}"></label>
+        <label>Sender <input name="from" value="{{.Mail.From}}" autocomplete="off" placeholder="WakeUpLan &lt;wakeuplan@example.com&gt;"></label>
+        <label>WakeUpLan address <input name="url" type="url" value="{{.Mail.URL}}" autocomplete="off" placeholder="{{.AppURL}}"></label>
+      </div>
+      <p class="hint">Port 465 uses TLS; other ports switch to TLS with STARTTLS. The password is only ever sent encrypted. Links in emails point to the WakeUpLan address. Leave the server empty to turn email off.</p>
+      <fieldset class="seg"><legend>Email admins about activity</legend><div class="segs three">
+        <label><input type="radio" name="notify" value=""{{if eq .Mail.Notify ""}} checked{{end}}><span>Off</span></label>
+        <label><input type="radio" name="notify" value="fail"{{if eq .Mail.Notify "fail"}} checked{{end}}><span>Failures</span></label>
+        <label><input type="radio" name="notify" value="all"{{if eq .Mail.Notify "all"}} checked{{end}}><span>Everything</span></label>
+      </div><p class="hint">Goes to every admin with an email address under Account.</p></fieldset>
+      <div class="actions"><button class="btn ghost" name="action" value="mail-test">Save and send a test</button><button class="btn primary" name="action" value="mail">Save</button></div>
     </form>
-    <p class="hint">Users can wake and shut down devices. Admins can also add devices, scan and manage users.</p>
   </section>
 
-  <section class="card pad stack">
-    <h2>Activity</h2>
+  <section class="card pad split">
+    <div class="sechead"><h2>Sign-in providers</h2><p class="muted">Let users log in with OpenID Connect (Google, Microsoft, Keycloak, Authentik…) or OAuth 2.0 (GitHub). Each user links their account under Account first.</p></div>
+    <div class="stack">
+      {{if .Providers}}<ul class="sessions">{{range .Providers}}<li>
+        <div class="grow"><b>{{.Name}}</b> <span class="chip">{{if .Issuer}}OIDC{{else}}OAuth 2.0{{end}}</span><div class="hint">Callback URL: <code>{{$.AppURL}}/oauth/{{.ID}}/callback</code></div></div>
+        <form method="post" action="/settings" class="confirm" x-data="confirm" x-on:click.outside="close()"><input type="hidden" name="id" value="{{.ID}}"><button type="button" class="btn sm ghost danger-text" x-show="!open" x-on:click="toggle()">Delete</button><button class="btn sm danger" name="action" value="provider-delete" x-show="open" x-cloak>Delete {{.Name}}</button></form>
+      </li>{{end}}</ul>{{end}}
+      <form method="post" action="/settings" class="stack">
+        <input type="hidden" name="action" value="provider">
+        <div class="cols">
+          <label>Name <input name="pname" maxlength="40" required autocomplete="off" placeholder="GitHub"></label>
+          <label><span>Issuer <span class="opt">OpenID Connect</span></span><input name="issuer" type="url" autocomplete="off" placeholder="https://accounts.google.com"></label>
+          <label>Client ID <input name="client_id" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+          <label>Client secret <input name="secret" type="password" autocomplete="new-password" placeholder="Leave empty to keep a saved one"></label>
+        </div>
+        <details class="more"><summary>OAuth 2.0 without an issuer, or custom scopes</summary><div class="cols">
+          <label>Authorization URL <input name="auth_url" type="url" autocomplete="off" placeholder="https://github.com/login/oauth/authorize"></label>
+          <label>Token URL <input name="token_url" type="url" autocomplete="off" placeholder="https://github.com/login/oauth/access_token"></label>
+          <label>User info URL <input name="user_url" type="url" autocomplete="off" placeholder="https://api.github.com/user"></label>
+          <label><span>Scopes <span class="opt">optional</span></span><input name="scopes" autocomplete="off" placeholder="openid email profile"></label>
+        </div></details>
+        <p class="hint">Register WakeUpLan with the provider using the callback URL <code>{{.AppURL}}/oauth/&lt;name&gt;/callback</code>, where &lt;name&gt; is the name in lowercase. Saving a name that exists updates it.</p>
+        <div class="actions"><button class="btn primary">Save provider</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section class="card pad split">
+    <div class="sechead"><h2>Activity</h2><p class="muted">Wakes, shutdowns and user changes, newest first.</p></div>
     {{if .Log}}<ul class="log">{{range .Log}}<li{{if .Fail}} class="fail"{{end}}><i></i><span class="grow">{{.Msg}}</span><span class="muted">{{.Who}} · {{ago .Time}}</span></li>{{end}}</ul>
     {{else}}<p class="muted">Nothing yet.</p>{{end}}
   </section>
@@ -251,52 +385,96 @@
 {{template "foot" .}}{{end}}
 
 {{define "account"}}{{template "head" .}}{{template "nav" .}}
-<main class="wrap narrow">
-  <div class="pagehead"><div><h1>{{.User.Name}}</h1><p class="muted">{{if .User.Admin}}Admin{{else}}User{{end}} account</p></div></div>
-  {{template "msgs" .}}
-  {{if .Codes}}
-  <section class="card pad stack">
-    <h2>Your recovery codes</h2>
-    <p class="muted">Each one signs you in once without your phone. Store them somewhere safe: they are not shown again.</p>
-    <div class="codes">{{range .Codes}}<span>{{.}}</span>{{end}}</div>
-    <a class="btn primary block" href="/account">I saved them</a>
-  </section>
-  {{else if .TOTPSecret}}
-  <form class="card pad stack" method="post" action="/account">
-    <input type="hidden" name="action" value="2fa-on">
-    <input type="hidden" name="secret" value="{{.TOTPSecret}}">
-    <h2>Set up two-factor authentication</h2>
-    <p class="muted">1. Scan this code with an authenticator app such as 1Password, Google Authenticator or Bitwarden.</p>
-    {{if .TOTPQR}}<img class="qr" src="{{.TOTPQR}}" width="200" height="200" alt="QR code for your authenticator app">{{end}}
-    <p class="hint">Can't scan? Enter this key: <code>{{.TOTPSecret}}</code></p>
-    <label>2. Enter the 6-digit code it shows <input name="code" class="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus placeholder="123 456"></label>
-    <div class="row"><a class="btn ghost" href="/account">Cancel</a><button class="btn primary">Turn on two-factor</button></div>
-  </form>
-  {{else}}
-  <section class="card pad stack">
-    <div class="row"><div class="grow"><h2>Two-factor authentication</h2><p class="muted">A code from your phone on every login, so a stolen password isn't enough.</p></div>
-      {{if .User.TOTP}}<span class="chip ok">On</span>{{else}}<span class="chip">Off</span>{{end}}</div>
-    {{if .User.TOTP}}<form method="post" action="/account" class="row">
+<main class="wrap">
+  <div class="pagehead"><div class="row"><span class="avatar lg av-{{hue .User.Name}}" aria-hidden="true">{{initials .User.Name}}</span><div><h1>{{.User.Name}}</h1><p class="muted">{{if .User.Admin}}Admin{{else}}User{{end}} account</p></div></div></div>
+  {{if not (or .Codes .TOTPSecret)}}{{template "msgs" .}}{{end}}
+  <section class="card acard">
+    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
+      <div><h2>Two-factor authentication {{if .User.TOTP}}<span class="chip ok">On</span>{{else}}<span class="chip">Off</span>{{end}}</h2><p class="muted">A code from your phone on every login, so a stolen password isn't enough.</p></div>
+      {{if not .User.TOTP}}<a class="btn primary" href="/account?2fa">Set up</a>{{end}}</header>
+    {{if .User.TOTP}}<form method="post" action="/account" class="abody">
       <input type="hidden" name="action" value="2fa-off">
-      <input name="code" class="otp grow" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required placeholder="Current code" aria-label="Current code">
-      <button class="btn ghost">Turn off</button>
-    </form>
-    {{else}}<a class="btn primary block" href="/account?2fa">Set up two-factor</a>{{end}}
+      <label for="off-code">To turn it off, enter the code your app shows now</label>
+      <div class="inline"><input id="off-code" name="code" class="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required placeholder="123 456"><button class="btn ghost danger-text">Turn off</button></div>
+    </form>{{end}}
   </section>
-  <form class="card pad stack" method="post" action="/account">
-    <h2>Change password</h2>
-    <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
-    <label>New password <input name="new" type="password" autocomplete="new-password" minlength="10" maxlength="72" required><span class="hint">At least 10 characters. Other sessions are logged out.</span></label>
-    <label>Repeat new password <input name="new2" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
-    <button class="btn primary">Change password</button>
+  <form class="card acard" method="post" action="/account">
+    <input type="hidden" name="action" value="email">
+    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+      <div><h2>Email {{if .User.Email}}<span class="chip ok">Added</span>{{end}}</h2><p class="muted">{{if .User.Email}}{{.User.Email}}: for{{else}}Add one for{{end}} password resets{{if .User.Admin}} and notifications{{end}}. Leave it empty to remove it.</p></div></header>
+    <div class="abody">
+      <div class="cols">
+        <label>Email address <input name="email" type="email" value="{{.User.Email}}" autocomplete="email" maxlength="254" placeholder="jane@example.com"></label>
+        <input type="text" name="username" value="{{.User.Name}}" autocomplete="username" hidden><label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+      </div>
+      <div class="actions"><button class="btn primary">Save email</button></div>
+    </div>
   </form>
-  <form class="card pad stack" method="post" action="/account">
-    <input type="hidden" name="action" value="logout-all">
-    <h2>Sessions</h2>
-    <p class="muted">Log out every other browser, for example after losing a laptop. You stay logged in here.</p>
-    <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
-    <button class="btn ghost">Log out everywhere else</button>
+  <form class="card acard" method="post" action="/account">
+    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M17 6l3 3M14 9l2 2"/></svg></span>
+      <div><h2>Password</h2><p class="muted">At least 10 characters. Changing it logs out your other sessions.</p></div></header>
+    <div class="abody">
+      <input type="text" name="username" value="{{.User.Name}}" autocomplete="username" hidden><label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+      <div class="cols">
+        <label>New password <input name="new" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+        <label>Repeat new password <input name="new2" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+      </div>
+      <div class="actions"><button class="btn primary">Change password</button></div>
+    </div>
   </form>
+  {{if .Providers}}<section class="card acard">
+    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg></span>
+      <div><h2>Linked sign-ins</h2><p class="muted">Log in with another account instead of your password.{{if .User.TOTP}} Two-factor is still asked for.{{end}}</p></div></header>
+    <ul class="abody sessions">{{range $p := .Providers}}{{$l := ""}}{{$on := false}}{{range $.User.Links}}{{if eq .Provider $p.ID}}{{$on = true}}{{$l = .Label}}{{end}}{{end}}<li>
+      <div class="grow"><b>{{$p.Name}}</b>{{if $on}} <span class="chip ok">Linked</span><div class="hint">{{$l}}</div>{{end}}</div>
+      {{if $on}}<form method="post" action="/account"><input type="hidden" name="action" value="unlink"><input type="hidden" name="provider" value="{{$p.ID}}"><button class="btn sm ghost danger-text">Unlink</button></form>
+      {{else}}<a class="btn sm ghost" href="/oauth/{{$p.ID}}/start?link">Link</a>{{end}}
+    </li>{{end}}</ul>
+  </section>{{end}}
+  <section class="card acard">
+    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+      <div><h2>Sessions <span class="chip">{{len .User.Sessions}} active</span></h2><p class="muted">Browsers logged in to your account. Log out any you don't recognise, for example after losing a laptop.</p></div></header>
+    <div class="abody">
+      <ul class="users sess">{{range .User.Sessions}}{{if eq .ID $.User.Cur}}<li>{{template "sess" .}}<span class="chip ok">This browser</span></li>{{end}}{{end}}
+        {{range .User.Sessions}}{{if ne .ID $.User.Cur}}<li>{{template "sess" .}}
+          <form class="uact" method="post" action="/account"><input type="hidden" name="action" value="revoke"><input type="hidden" name="sid" value="{{.ID}}"><button class="btn sm ghost danger-text" aria-label="Log out {{agent .Agent}}, {{.IP}}">Log out</button></form></li>{{end}}{{end}}
+      </ul>
+      {{if gt (len .User.Sessions) 1}}<form class="actions" method="post" action="/account"><button class="btn ghost danger-text" name="action" value="logout-all">Log out all other browsers</button></form>
+      {{else}}<p class="hint">No other browsers are logged in.</p>{{end}}
+    </div>
+  </section>
+  {{if .Codes}}
+  <dialog class="sheet" data-open data-lock aria-labelledby="codes-h">
+    <div class="stack">
+      <div><h2 id="codes-h">Save your recovery codes</h2><p class="muted">Each one signs you in once without your phone. They are not shown again.</p></div>
+      {{template "msgs" .}}
+      <div x-data="copy" data-label="Copy all codes" class="stack">
+        <div class="codes" x-ref="src">{{range .Codes}}<span>{{.}}</span>
+{{end}}</div>
+        <div class="actions"><button type="button" class="btn ghost" x-on:click="copy()"><span x-text="label">Copy all codes</span></button><a class="btn primary" href="/account">I saved them</a></div>
+      </div>
+    </div>
+  </dialog>
+  {{else if .TOTPSecret}}
+  <dialog class="sheet" data-open data-back="/account" aria-labelledby="tfa-h">
+    <form class="stack" method="post" action="/account">
+      <input type="hidden" name="action" value="2fa-on">
+      <input type="hidden" name="secret" value="{{.TOTPSecret}}">
+      <div class="modalhead"><h2 id="tfa-h">Set up two-factor</h2><a class="btn ghost icon" href="/account" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a></div>
+      <p class="muted">Use an authenticator app such as 1Password, Google Authenticator or Bitwarden.</p>
+      {{template "msgs" .}}
+      <ol class="steps">
+        <li><p>Scan this code with the app.</p>
+          {{if .TOTPQR}}<img class="qr" src="{{.TOTPQR}}" width="180" height="180" alt="QR code for your authenticator app">{{end}}
+          <p class="hint">Can't scan? Enter this key in the app instead:</p>
+          {{template "copyfield" .TOTPSecret}}</li>
+        <li><label>Enter the 6-digit code it shows <input name="code" class="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus placeholder="123 456"></label></li>
+      </ol>
+      <div class="actions"><a class="btn ghost" href="/account">Cancel</a><button class="btn primary">Turn on two-factor</button></div>
+    </form>
+  </dialog>
   {{end}}
 </main>
 {{template "foot" .}}{{end}}
+{{define "sess"}}<span class="devicon" aria-hidden="true">{{if phone .Agent}}<svg class="ico" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>{{else}}<svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>{{end}}</span>
+<div class="grow"><b>{{agent .Agent}}</b><span class="hint">{{.IP}} · active {{ago .Seen}} · signed in {{.Created.Format "Jan 2"}}</span></div>{{end}}

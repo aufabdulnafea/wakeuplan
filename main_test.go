@@ -2,11 +2,18 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"net/netip"
+	"net/textproto"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,6 +49,14 @@ func TestCron(t *testing.T) {
 	for _, bad := range []string{"", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "*/0 * * * *", "5-1 * * * *", "a * * * *"} {
 		if _, err := parseCron(bad); err == nil {
 			t.Errorf("%q: want an error", bad)
+		}
+	}
+}
+
+func TestInitials(t *testing.T) {
+	for in, want := range map[string]string{"admin": "A", "jane.doe": "JD", "a_b-c": "AB", "-x": "X", "": ""} {
+		if got := initials(in); got != want {
+			t.Errorf("initials(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -130,7 +145,7 @@ func TestFlows(t *testing.T) {
 
 	want(c.do("GET", "/", nil), 303, "/login")
 	want(c.do("GET", "/login", nil), 303, "/setup")
-	acct := url.Values{"username": {"admin"}, "password": {"correct horse"}, "password2": {"correct horse"}}
+	acct := url.Values{"username": {"admin"}, "email": {"admin@example.com"}, "password": {"correct horse"}, "password2": {"correct horse"}}
 	acct.Set("code", "wrong")
 	want(c.do("POST", "/setup", acct), 401, "")
 	acct.Set("code", "setup123")
@@ -150,10 +165,21 @@ func TestFlows(t *testing.T) {
 		t.Fatal(res.Header.Get("HX-Trigger"))
 	}
 
+	want(c.do("GET", "/scan", nil), 200, "")       // renders before any scan
+	want(c.do("POST", "/scan?join", nil), 200, "") // nothing running: answers at once, starts no scan
+	want(c.do("GET", "/scan", nil), 200, "")
+
 	// A plain user may wake but not edit devices.
-	want(c.do("POST", "/settings", url.Values{"action": {"add"}, "name": {"bob"}, "password": {"bobs password"}, "password2": {"bobs password"}}), 200, "")
+	bob := url.Values{"action": {"add"}, "name": {"bob"}, "password": {"bobs password"}, "password2": {"bobs password"}}
+	c.do("POST", "/settings", bob) // no email: refused
+	if len(st.Users) != 1 {
+		t.Fatal("added a user without an email")
+	}
+	bob.Set("email", "Bob@example.com")
+	want(c.do("POST", "/settings", bob), 200, "")
 	b := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
 	want(b.do("POST", "/login", url.Values{"username": {"bob"}, "password": {"nope nope nope"}}), 401, "")
+	want(b.do("POST", "/login", url.Values{"username": {"bob@example.com"}, "password": {"bobs password"}}), 303, "/") // email works too
 	want(b.do("POST", "/login", url.Values{"username": {"bob"}, "password": {"bobs password"}}), 303, "/")
 	want(b.do("POST", "/devices", dev, "HX-Request", "true"), 403, "")
 	want(b.do("GET", "/settings", nil), 403, "")
@@ -176,5 +202,261 @@ func TestFlows(t *testing.T) {
 	// Security headers are on every response.
 	if csp := c.do("GET", "/login", nil).Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
 		t.Fatal(csp)
+	}
+
+	// The PWA manifest is public and every icon it lists is served.
+	var m struct{ Icons []struct{ Src string } }
+	if err := json.NewDecoder(c.do("GET", "/static/manifest.json", nil).Body).Decode(&m); err != nil || len(m.Icons) == 0 {
+		t.Fatal(err, m)
+	}
+	for _, i := range m.Icons {
+		want(c.do("GET", i.Src, nil), 200, "")
+	}
+}
+
+func TestPhysical(t *testing.T) {
+	if _, err := os.Stat("/sys/class/net/lo"); err != nil {
+		t.Skip("no /sys/class/net")
+	}
+	if physical("lo") {
+		t.Error("lo counted as physical")
+	}
+	for _, p := range localNets() {
+		t.Log("scans", p)
+	}
+}
+
+// fakeSMTP accepts one message per connection, without TLS or auth, and hands over its raw text.
+func fakeSMTP(t *testing.T) (port string, msgs chan string) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	msgs = make(chan string, 10)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				tp := textproto.NewConn(conn)
+				tp.PrintfLine("220 fake")
+				for {
+					line, err := tp.ReadLine()
+					if err != nil {
+						return
+					}
+					switch cmd := strings.ToUpper(strings.Fields(line + " x")[0]); cmd {
+					case "DATA":
+						tp.PrintfLine("354 go on")
+						b, _ := tp.ReadDotBytes()
+						msgs <- string(b)
+						tp.PrintfLine("250 ok")
+					case "QUIT":
+						tp.PrintfLine("221 bye")
+						return
+					default:
+						tp.PrintfLine("250 ok")
+					}
+				}
+			}()
+		}
+	}()
+	_, port, _ = net.SplitHostPort(ln.Addr().String())
+	return port, msgs
+}
+
+// textPart decodes a message's plain-text part.
+func textPart(t *testing.T, raw string) string {
+	t.Helper()
+	m, err := mail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, _ := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	p, err := multipart.NewReader(m.Body, params["boundary"]).NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(p)
+	return string(b)
+}
+
+func TestMailAndReset(t *testing.T) {
+	port, msgs := fakeSMTP(t)
+	st, err := openStore(filepath.Join(t.TempDir(), "d.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(newServer(st, false, "setup123"))
+	defer srv.Close()
+	c := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+	acct := url.Values{"code": {"setup123"}, "username": {"admin"}, "email": {"admin@example.com"}, "password": {"correct horse"}, "password2": {"correct horse"}}
+	c.do("POST", "/setup", acct)
+	next := func() string {
+		t.Helper()
+		select {
+		case m := <-msgs:
+			return m
+		case <-time.After(5 * time.Second):
+			t.Fatal("no email")
+		}
+		return ""
+	}
+
+	if res := c.do("POST", "/settings", url.Values{"action": {"mail"}, "host": {"127.0.0.1"}, "port": {"x"}}); res.StatusCode != 200 || st.Mail.Host != "" {
+		t.Fatal("bad settings saved", st.Mail)
+	}
+	c.do("POST", "/settings", url.Values{"action": {"mail"}, "host": {"127.0.0.1"}, "port": {port}, "from": {"wake@example.com"}, "url": {"http://wake.test/"}})
+	if !st.Mail.On() || st.Mail.URL != "http://wake.test" {
+		t.Fatal(st.Mail)
+	}
+	if res := c.do("POST", "/account", url.Values{"action": {"email"}, "current": {"correct horse"}, "email": {"admin@example.com"}}); res.Header.Get("Location") != "/account?ok=email" {
+		t.Fatal(res.StatusCode)
+	}
+	c.do("POST", "/settings", url.Values{"action": {"mail-test"}, "host": {"127.0.0.1"}, "port": {port}, "from": {"wake@example.com"}, "url": {"http://wake.test"}})
+	if m := next(); !strings.Contains(m, "To: <admin@example.com>") || !strings.Contains(textPart(t, m), "Email is working") {
+		t.Fatal(m)
+	}
+
+	// Forgot password: same answer for unknown accounts, a link for known ones.
+	x := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+	x.do("POST", "/forgot", url.Values{"who": {"nobody"}})
+	x.do("POST", "/forgot", url.Values{"who": {"ADMIN@example.com"}})
+	body := textPart(t, next())
+	i := strings.Index(body, "http://wake.test/reset?t=")
+	if i < 0 {
+		t.Fatal(body)
+	}
+	link, _ := url.Parse(strings.Fields(body[i:])[0])
+	tok := link.Query().Get("t")
+	if res := x.do("GET", "/reset?t="+url.QueryEscape(tok), nil); res.StatusCode != 200 {
+		t.Fatal(res.StatusCode)
+	}
+	if res := x.do("POST", "/reset", url.Values{"t": {tok}, "password": {"a new long one"}, "password2": {"a new long one"}}); res.Header.Get("Location") != "/login?ok=reset" {
+		t.Fatal(res.StatusCode)
+	}
+	if !strings.Contains(textPart(t, next()), "password was changed") {
+		t.Fatal("no password-changed email")
+	}
+	if res := x.do("POST", "/reset", url.Values{"t": {tok}, "password": {"another long one"}, "password2": {"another long one"}}); res.StatusCode != http.StatusGone {
+		t.Fatal("reset link worked twice:", res.StatusCode)
+	}
+	if res := x.do("POST", "/login", url.Values{"username": {"admin"}, "password": {"a new long one"}}); res.Header.Get("Location") != "/" {
+		t.Fatal("new password refused")
+	}
+}
+
+func TestSessionsAndOAuth(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "d.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.addUser("alice", "alice@example.com", "alices password", "alices password", true); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(newServer(st, false, ""))
+	defer srv.Close()
+	login := func() *client {
+		c := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+		if res := c.do("POST", "/login", url.Values{"username": {"alice"}, "password": {"alices password"}}, "User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"); res.StatusCode != 303 {
+			t.Fatal(res.Status)
+		}
+		return c
+	}
+	code := func(c *client, path string) int { return c.do("GET", path, nil).StatusCode }
+	a, b, c := login(), login(), login()
+	if len(st.Users[0].Sessions) != 3 {
+		t.Fatal(st.Users[0].Sessions)
+	}
+	res := a.do("GET", "/account", nil)
+	body, _ := io.ReadAll(res.Body)
+	if n := strings.Count(string(body), "This browser"); n != 1 || !strings.Contains(string(body), "Firefox on Linux") {
+		t.Fatalf("want one current session marked, got %d", n)
+	}
+	// Revoke b's session from a: b is out, a and c stay in.
+	bID := st.Users[0].Sessions[1].ID
+	a.do("POST", "/account", url.Values{"action": {"revoke"}, "sid": {bID}})
+	if code(b, "/account") != 303 || code(a, "/account") != 200 || code(c, "/account") != 200 {
+		t.Fatal("revoke ended the wrong sessions")
+	}
+	// Logging out ends that session on the server, so a copied cookie stops working too.
+	saved := *c.jar["session"]
+	c.do("POST", "/logout", nil)
+	c.jar["session"] = &saved
+	if code(c, "/account") != 303 || len(st.Users[0].Sessions) != 1 {
+		t.Fatal("logout left the session", st.Users[0].Sessions)
+	}
+
+	// A fake OAuth 2.0 provider, GitHub-style: numeric id, form-encoded unless JSON is asked for.
+	var gotVerifier string
+	prov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			u := "http://" + r.Host
+			json.NewEncoder(w).Encode(map[string]string{"issuer": u, "authorization_endpoint": u + "/auth", "token_endpoint": u + "/token", "userinfo_endpoint": u + "/user"})
+		case "/token":
+			gotVerifier = r.FormValue("code_verifier")
+			if r.FormValue("code") != "good" || r.FormValue("client_secret") != "shh" {
+				w.Write([]byte(`{"error":"bad_verification_code"}`))
+				return
+			}
+			w.Write([]byte(`{"access_token":"at1"}`))
+		case "/user":
+			if r.Header.Get("Authorization") != "Bearer at1" {
+				w.WriteHeader(401)
+				return
+			}
+			w.Write([]byte(`{"id":12345678901,"login":"alice-gh"}`))
+		}
+	}))
+	defer prov.Close()
+	a.do("POST", "/settings", url.Values{"action": {"provider"}, "pname": {"Git Hub"}, "client_id": {"cid"}, "secret": {"shh"},
+		"auth_url": {prov.URL + "/auth"}, "token_url": {prov.URL + "/token"}, "user_url": {prov.URL + "/user"}})
+	if len(st.Providers) != 1 || st.Providers[0].ID != "git-hub" {
+		t.Fatal(st.Providers)
+	}
+	a.do("POST", "/settings", url.Values{"action": {"provider"}, "pname": {"Corp SSO"}, "client_id": {"cid"}, "secret": {"shh"}, "issuer": {prov.URL + "/"}})
+	if len(st.Providers) != 2 || st.Providers[1].TokenURL != prov.URL+"/token" || st.Providers[1].Scopes != "openid email profile" {
+		t.Fatal(st.Providers)
+	}
+	// flow runs the browser's side: start, then the provider's redirect back with code.
+	flow := func(c *client, start, code string) *http.Response {
+		res := c.do("GET", start, nil)
+		loc, _ := url.Parse(res.Header.Get("Location"))
+		if q := loc.Query(); res.StatusCode != 303 || q.Get("code_challenge") == "" || !strings.HasSuffix(q.Get("redirect_uri"), "/oauth/git-hub/callback") {
+			t.Fatal(res.Status, loc)
+		}
+		return c.do("GET", "/oauth/git-hub/callback?"+url.Values{"code": {code}, "state": {loc.Query().Get("state")}}.Encode(), nil, "Sec-Fetch-Site", "cross-site")
+	}
+	x := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+	if res := flow(x, "/oauth/git-hub/start", "good"); res.StatusCode != 401 { // not linked yet
+		t.Fatal(res.Status)
+	}
+	if res := flow(a, "/oauth/git-hub/start?link", "good"); res.StatusCode != 200 || len(st.Users[0].Links) != 1 || st.Users[0].Links[0].Subject != "12345678901" {
+		t.Fatal(res.Status, st.Users[0].Links)
+	}
+	if pkce(gotVerifier) == "" || len(gotVerifier) < 43 {
+		t.Fatal("no PKCE verifier sent")
+	}
+	if res := flow(x, "/oauth/git-hub/start", "bad"); res.StatusCode != 401 {
+		t.Fatal(res.Status)
+	}
+	if res := flow(x, "/oauth/git-hub/start", "good"); res.StatusCode != 200 || code(x, "/account") != 200 {
+		t.Fatal("linked login failed", res.Status)
+	}
+	// A state that doesn't match the cookie is refused.
+	y := &client{t: t, srv: srv, jar: map[string]*http.Cookie{}}
+	y.do("GET", "/oauth/git-hub/start", nil)
+	if res := y.do("GET", "/oauth/git-hub/callback?code=good&state=forged", nil); res.StatusCode != 401 || code(y, "/account") != 303 {
+		t.Fatal(res.Status)
+	}
+	// Deleting the provider drops the links.
+	a.do("POST", "/settings", url.Values{"action": {"provider-delete"}, "id": {"git-hub"}})
+	if len(st.Providers) != 1 || len(st.Users[0].Links) != 0 {
+		t.Fatal(st.Providers, st.Users[0].Links)
 	}
 }

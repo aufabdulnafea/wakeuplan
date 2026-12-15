@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{.Subject}}</title>
+<style>
+/* inline styles are the light theme; clients that read <style> also get dark mode and the small-screen layout */
+body{margin:0;padding:0}
+a{color:#4f5bd5}
+@media (prefers-color-scheme:dark){
+  .bg{background:#0e0f11!important}
+  .card{background:#16171a!important;border-color:#26272b!important}
+  .fg{color:#ececee!important}
+  .muted{color:#8b8e96!important}
+  .line{border-color:#26272b!important}
+  .facts{background:#1c1d21!important}
+  .btn{background:#ececee!important;color:#0e0f11!important}
+  .brand-b{color:#8b8e96!important}
+  .link{color:#8f97ff!important}
+  .badge{background:#222329!important}
+}
+@media (max-width:520px){
+  .pad{padding:28px 22px!important}
+  .h1{font-size:21px!important}
+}
+</style>
+</head>
+<body class="bg" style="margin:0;padding:0;background:#f7f7f8">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">{{.Preheader}}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f7f7f8">
+<tr><td align="center" style="padding:40px 12px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+    <tr><td style="padding:0 4px 20px">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td style="padding-right:10px;vertical-align:middle"><svg width="26" height="26" viewBox="0 0 32 32" style="display:block" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#4f5bd5" fill-opacity=".14"/><g fill="none" stroke="#4f5bd5" stroke-width="2.4" stroke-linecap="round"><path d="M16 8.5v6.5"/><path d="M11.4 11.2a7 7 0 1 0 9.2 0"/></g></svg></td>
+        <td class="fg" style="vertical-align:middle;font-size:15px;font-weight:700;letter-spacing:-.01em;color:#18181b">WakeUp<span class="brand-b" style="color:#6b6e76">Lan</span></td>
+      </tr></table>
+    </td></tr>
+    <tr><td class="card pad" style="background:#ffffff;border:1px solid #e7e7ea;border-radius:14px;padding:36px 36px 32px">
+      {{if .Badge}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:16px"><tr><td class="badge" style="border-radius:99px;padding:4px 11px;font-size:12px;font-weight:600;{{if eq .Tone "fail"}}color:#cf3f33;background:#fbeceb{{else if eq .Tone "ok"}}color:#1f8f5c;background:#e8f4ee{{else}}color:#4f5bd5;background:#edeefb{{end}}">&#9679;&nbsp; {{.Badge}}</td></tr></table>{{end}}
+      <h1 class="fg h1" style="margin:0 0 14px;font-size:23px;line-height:1.3;font-weight:700;letter-spacing:-.015em;color:#18181b">{{.Heading}}</h1>
+      {{range .Body}}<p class="muted" style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#4b4e56">{{.}}</p>{{end}}
+      {{if .Facts}}<table role="presentation" class="facts" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 6px;background:#f7f7f8;border-radius:10px">
+        {{range $i, $f := .Facts}}<tr>
+          <td class="muted{{if $i}} line{{end}}" style="padding:11px 16px;font-size:13px;color:#6b6e76;white-space:nowrap;vertical-align:top;{{if $i}}border-top:1px solid #ececef{{end}}">{{index $f 0}}</td>
+          <td class="fg{{if $i}} line{{end}}" align="right" style="padding:11px 16px;font-size:13px;font-weight:600;color:#18181b;overflow-wrap:anywhere;{{if $i}}border-top:1px solid #ececef{{end}}">{{index $f 1}}</td>
+        </tr>{{end}}
+      </table>{{end}}
+      {{if .Link}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 4px"><tr><td class="btn" style="border-radius:9px;background:#18181b">
+        <a class="btn" href="{{.Link}}" target="_blank" style="display:inline-block;padding:12px 22px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:9px;background:#18181b">{{.Button}} &rarr;</a>
+      </td></tr></table>
+      <p class="muted" style="margin:16px 0 0;font-size:12.5px;line-height:1.6;color:#6b6e76">Button not working? Paste this link into your browser:<br><a class="link" href="{{.Link}}" style="color:#4f5bd5;word-break:break-all">{{.Link}}</a></p>{{end}}
+      {{if .Note}}<p class="muted line" style="margin:24px 0 0;padding-top:20px;border-top:1px solid #ececef;font-size:13px;line-height:1.6;color:#6b6e76">{{.Note}}</p>{{end}}
+    </td></tr>
+    <tr><td align="center" class="muted" style="padding:22px 12px 0;font-size:12px;line-height:1.6;color:#8b8e96">
+      Sent by WakeUpLan{{if .AppURL}} · <a class="link" href="{{.AppURL}}" style="color:#8b8e96">{{.AppURL}}</a>{{end}}<br>An automated message. Replies aren't read.
+    </td></tr>
+  </table>
+</td></tr>
+</table>
+</body>
+</html>
