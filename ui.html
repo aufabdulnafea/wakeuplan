@@ -1,63 +1,18 @@
-{{define "head"}}<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
-<meta name="description" content="Wake, shut down and schedule the machines on your network.">
-<meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}],"allowEval":false,"includeIndicatorStyles":false,"historyCacheSize":0}'>
-<title>{{.Title}} · WakeUpLan</title>
+{{define "appname"}}WakeUpLan{{end}}
+{{define "brandname"}}WakeUp<b>Lan</b>{{end}}
+{{define "headextra"}}<meta name="description" content="Wake, shut down and schedule the machines on your network.">
+<meta name="apple-mobile-web-app-title" content="WakeUpLan">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="/static/manifest.json">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="WakeUpLan">
-<link rel="stylesheet" href="/static/app.css?v={{assetv}}">
-<script src="/static/htmx.min.js?v={{assetv}}" defer></script>
-<script>{{themejs}}</script>
-<script src="/static/app.js?v={{assetv}}" defer></script>
-<script src="/static/alpine.min.js?v={{assetv}}" defer></script>
-</head>
-<body>{{end}}
-
-{{define "foot"}}{{if .User}}
-<dialog id="modal" aria-label="Device"><div id="modal-body"></div></dialog>
-<div class="toasts" x-data="toasts" aria-live="polite">
-  <template x-for="t in items" x-bind:key="t.id">
-    <div class="toast" x-bind:data-ok="t.ok" x-transition x-on:click="remove(t.id)"><i></i><span x-text="t.msg"></span></div>
-  </template>
-</div>{{end}}
-</body>
-</html>{{end}}
+<link rel="stylesheet" href="/static/app.css?v={{appv}}">{{end}}
+{{define "navlinks"}}{{template "navlink" (dict "Href" "/" "Icon" "monitor" "Label" "Devices" "On" (eq .Title "Devices"))}}
+    {{if .User.Admin}}{{template "navlink" (dict "Href" "/scan" "Icon" "search" "Label" "Scan" "On" (eq .Title "Scan network"))}}
+    {{template "navlink" (dict "Href" "/settings" "Icon" "sliders" "Label" "Settings" "On" (eq .Title "Settings"))}}{{end}}
+    {{template "navlink" (dict "Href" "/account" "Icon" "user" "Label" "Account" "On" (eq .Title "Account"))}}{{end}}
+{{define "navtools"}}<form method="post" action="/logout"><button class="btn ghost icon" title="Log out" aria-label="Log out">{{icon "logout"}}</button></form>{{end}}
 
 {{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor" fill-opacity=".14"/><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M16 8.5v6.5"/><path d="M11.4 11.2a7 7 0 1 0 9.2 0"/></g></svg>{{end}}
-
-{{define "nav"}}
-<header class="top"><div class="wrap">
-  <a class="brand" href="/" aria-label="WakeUpLan home">{{template "logo"}}<span>WakeUp<b>Lan</b></span></a>
-  <nav>
-    <a href="/" {{if eq .Title "Devices"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">Devices</span></a>
-    {{if .User.Admin}}<a href="/scan" {{if eq .Title "Scan network"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl">Scan</span></a>
-    <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span class="lbl">Settings</span></a>{{end}}
-    <a href="/account" {{if eq .Title "Account"}}aria-current="page"{{end}}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="lbl">Account</span></a>
-  </nav>
-  <div class="tools">
-    {{template "thememenu"}}
-    <form method="post" action="/logout"><button class="btn ghost icon" title="Log out" aria-label="Log out"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button></form>
-  </div>
-</div></header>{{end}}
-
-{{define "thememenu"}}<details class="menu theme">
-      <summary class="btn ghost icon" title="Theme" aria-label="Theme"><svg class="ico i-sys" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ico i-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ico i-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></summary>
-      <div class="menulist" role="menu" aria-label="Theme"><button type="button" role="menuitemradio" data-theme-set="light"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light<svg class="ico tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button><button type="button" role="menuitemradio" data-theme-set="dark"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark<svg class="ico tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button><button type="button" role="menuitemradio" data-theme-set="system"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System<svg class="ico tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button></div>
-    </details>{{end}}
-
-{{define "authbrand"}}<div class="authtools">{{template "thememenu"}}</div>
-  <div class="authbrand">{{template "logo"}}<span class="brand">WakeUp<b>Lan</b></span></div>{{end}}
 
 {{/* the add form for a new Provider, or the edit form for a saved one; the name is its ID, so it can't change */}}
 {{define "provform"}}<form method="post" action="/settings" class="stack">
@@ -77,8 +32,6 @@
         <div class="actions"><button class="btn primary">{{if .ID}}Save {{.Name}}{{else}}Add provider{{end}}</button></div>
 </form>{{end}}
 
-{{define "msgs"}}{{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}{{if .Flash}}<p class="msg ok" role="status">{{.Flash}}</p>{{end}}{{end}}
-
 {{define "login"}}{{template "head" .}}
 <main class="auth">
   {{template "authbrand"}}
@@ -87,10 +40,10 @@
   <form class="card pad stack" method="post" action="/login">
     {{template "msgs" .}}
     <label>Username or email <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
-    <label><span class="labelrow">Password{{if .Mail.On}}<a href="/forgot">Forgot password?</a>{{end}}</span><span class="pw" x-data="reveal"><input name="password" type="password" x-bind:type="type" autocomplete="current-password" required><button type="button" class="peek" x-on:click="toggle()" x-bind:aria-pressed="shown" aria-label="Show password" title="Show password"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m3 3 18 18"/></svg></button></span></label>
+    <label><span class="labelrow">Password{{if .Mail.On}}<a href="/forgot">Forgot password?</a>{{end}}</span>{{template "password" (dict "Name" "password" "Required" true)}}</label>
     <button class="btn primary block">Log in</button>
     {{if .Providers}}<p class="or" role="separator">or</p>
-    {{range .Providers}}<a class="btn ghost block" href="/oauth/{{.ID}}/start"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M17 6l2.5 2.5M14.5 8.5 16.5 10.5"/></svg>Continue with {{.Name}}</a>{{end}}{{end}}
+    {{range .Providers}}<a class="btn ghost block" href="/oauth/{{.ID}}/start">{{icon "key"}}Continue with {{.Name}}</a>{{end}}{{end}}
   </form>
 </main>
 {{template "foot" .}}{{end}}
@@ -159,16 +112,16 @@
 </main>
 {{template "foot" .}}{{end}}
 
-{{define "home"}}{{template "head" .}}{{template "nav" .}}
+{{define "home"}}{{template "head" .}}{{template "topbar" .}}
 <main class="wrap">
   <div class="pagehead">
     <div><h1>Devices</h1><p class="muted">Wake, shut down and schedule the machines on your network.</p></div>
     {{if .User.Admin}}<div class="row">
-      <a class="btn ghost" href="/scan"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl">Scan</span></a>
-      <button class="btn primary" hx-get="/devices/new" hx-target="#modal-body"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">Add device</span></button>
+      <a class="btn ghost" href="/scan">{{icon "search"}}<span class="lbl">Scan</span></a>
+      <button class="btn primary" hx-get="/devices/new" hx-target="#modal-body">{{icon "plus"}}<span class="lbl">Add device</span></button>
     </div>{{end}}
   </div>
-  <section id="grid" hx-get="/devices" hx-trigger="every 2s, refresh from:body" hx-swap="innerHTML">{{template "cards" .}}</section>
+  <section id="grid" data-poll hx-get="/devices" hx-trigger="every 2s, refresh from:body" hx-swap="innerHTML">{{template "cards" .}}</section>
 </main>
 {{template "foot" .}}{{end}}
 
@@ -176,40 +129,46 @@
 
 {{define "cards"}}{{if not .Cards}}
 <div class="empty card">
-  <svg class="ico big" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+  {{icon "monitor" "big"}}
   <h2>No devices yet</h2>
   {{if .User.Admin}}<p class="muted">Scan your network to find machines, or add one by hand.</p>
   <div class="row center"><a class="btn ghost" href="/scan">Scan network</a><button class="btn primary" hx-get="/devices/new" hx-target="#modal-body">Add device</button></div>
   {{else}}<p class="muted">No machines are shared with you yet. Ask an admin.</p>{{end}}
 </div>
 {{else}}<div class="grid">{{range .Cards}}
-<article class="dev s-{{.State}}">
+<article class="tile" aria-label="{{.Name}}, {{.Label}}">
   <header>
-    <div class="devicon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
-    <div class="grow"><h2>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="Open {{.URL}}">{{.Name}}<svg class="ico ext" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>{{else}}{{.Name}}{{end}}</h2><p class="mono muted">{{.IP}}</p></div>
-    <span class="pill"><i></i>{{.Label}}</span>
+    <div class="ibox">{{icon "monitor"}}</div>
+    <div class="grow"><h2>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer" title="Open {{.URL}}">{{.Name}}{{icon "external" "ext"}}</a>{{else}}{{.Name}}{{end}}</h2><p class="mono muted">{{.IP}}</p></div>
+    <span class="pill{{if eq .State "up"}} ok live{{else if eq .State "down"}}{{else}} warn blink{{end}}"><i></i>{{.Label}}</span>
   </header>
   <dl>
     <div><dt>MAC</dt><dd class="mono">{{.MAC}}</dd></div>
-    <div><dt>Last seen</dt><dd>{{if .Up}}Now{{else if .Seen.IsZero}}—{{else}}{{ago .Seen}}{{end}}</dd></div>
+    <div><dt>Last seen</dt><dd>{{if .Up}}Now{{else if .Seen.IsZero}}Never{{else}}{{ago .Seen}}{{end}}</dd></div>
   </dl>
-  {{if .Ports}}<div class="ports" aria-label="Service ports">{{$c := .}}{{range .Ports}}{{if $c.IsOpen .}}<span class="chip mono ok" title="Port {{.}} is open">{{.}}</span>{{else}}<span class="chip mono" title="Port {{.}} is closed">{{.}}</span>{{end}}{{end}}</div>{{end}}
-  {{if or (not .NextWake.IsZero) (not .NextShutdown.IsZero)}}<div class="sched">
-    {{if not .NextWake.IsZero}}<span class="chip" title="Wake schedule: {{.WakeCron}}"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Wake {{when .NextWake}}</span>{{end}}
-    {{if not .NextShutdown.IsZero}}<span class="chip" title="Shutdown schedule: {{.ShutdownCron}}"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Off {{when .NextShutdown}}</span>{{end}}
+  {{if or .Ports (not .NextWake.IsZero) (not .NextShutdown.IsZero)}}<div class="tags">
+    {{$c := .}}{{range .Ports}}{{if $c.IsOpen .}}<span class="chip mono port ok" title="Port {{.}} is open">{{.}}<span class="sr"> open</span></span>{{else}}<span class="chip mono port" title="Port {{.}} is closed">{{.}}<span class="sr"> closed</span></span>{{end}}{{end}}
+    {{if not .NextWake.IsZero}}<span class="chip" title="Wake schedule: {{.WakeCron}}">{{icon "clock"}}Wake {{when .NextWake}}</span>{{end}}
+    {{if not .NextShutdown.IsZero}}<span class="chip" title="Shutdown schedule: {{.ShutdownCron}}">{{icon "clock"}}Off {{when .NextShutdown}}</span>{{end}}
   </div>{{end}}
   <footer>
-    {{if not .Up}}<button class="btn primary" hx-post="/devices/{{.ID}}/wake" hx-swap="none" hx-disabled-elt="this"{{if .Pending}} disabled{{end}}><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg><span class="lbl">Wake</span></button>{{end}}
-    {{if .SSHUser}}<span class="confirm" x-data="confirm" x-on:click.outside="close()" x-on:keydown.escape="close()" x-bind:data-armed="open">
-      <button type="button" class="btn ghost" x-show="!open" x-on:click="toggle()"{{if .Pending}} disabled{{end}}><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">{{if or .RebootCmd .SleepCmd}}Power{{else}}Shut down{{end}}</span></button>
-      <span class="row" x-show="open" x-cloak>{{if or .RebootCmd .SleepCmd}}<button class="btn danger icon" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()" title="Shut down" aria-label="Shut down"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></button>{{else}}<button class="btn danger" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span class="lbl">Shut down</span></button>{{end}}{{if .RebootCmd}}<button class="btn ghost icon" hx-post="/devices/{{.ID}}/reboot" hx-swap="none" x-on:click="close()" title="Restart" aria-label="Restart"><svg class="ico" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>{{end}}{{if .SleepCmd}}<button class="btn ghost icon" hx-post="/devices/{{.ID}}/sleep" hx-swap="none" x-on:click="close()" title="Sleep" aria-label="Sleep"><svg class="ico" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>{{end}}<button type="button" class="btn ghost icon" x-on:click="close()" title="Keep it on" aria-label="Keep it on"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></span>
-    </span>{{end}}
-    {{if $.User.Admin}}<button class="btn ghost icon end" hx-get="/devices/{{.ID}}/edit" hx-target="#modal-body" title="Edit {{.Name}}" aria-label="Edit {{.Name}}"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>{{end}}
+    {{if .Pending}}<button type="button" class="btn main" disabled><span class="spin" aria-hidden="true"></span><span class="lbl">{{.Label}}…</span></button>
+    {{else if not .Up}}<button class="btn primary main" hx-post="/devices/{{.ID}}/wake" hx-swap="none" hx-disabled-elt="this">{{icon "power"}}<span class="lbl">Wake<span class="sr"> {{.Name}}</span></span></button>
+    {{else if .SSHUser}}<div class="dropdown main" x-data="confirm" x-on:click.outside="close()" x-on:keydown.escape.stop="esc()" x-bind:data-armed="open">
+      <button type="button" class="btn" x-on:click="toggle()" x-bind:aria-expanded="open" aria-haspopup="menu">{{icon "power"}}<span class="lbl">Power options</span>{{icon "chevup" "chev"}}</button>
+      <div class="menulist" role="menu" aria-label="Power options for {{.Name}}" x-show="open" x-cloak>
+        {{if .RebootCmd}}<button type="button" role="menuitem" hx-post="/devices/{{.ID}}/reboot" hx-swap="none" x-on:click="close()">{{icon "restart"}}Restart</button>{{end}}
+        {{if .SleepCmd}}<button type="button" role="menuitem" hx-post="/devices/{{.ID}}/sleep" hx-swap="none" x-on:click="close()">{{icon "moon"}}Sleep</button>{{end}}
+        <button type="button" role="menuitem" class="danger" hx-post="/devices/{{.ID}}/shutdown" hx-swap="none" x-on:click="close()">{{icon "stop"}}Shut down</button>
+      </div>
+    </div>
+    {{else if .URL}}<a class="btn main" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{icon "external"}}<span class="lbl">Open<span class="sr"> {{.Name}}</span></span></a>{{end}}
+    {{if $.User.Admin}}<button class="btn ghost icon end" hx-get="/devices/{{.ID}}/edit" hx-target="#modal-body" title="Edit {{.Name}}" aria-label="Edit {{.Name}}">{{icon "edit"}}</button>{{end}}
   </footer>
 </article>{{end}}</div>{{end}}{{end}}
 
 {{define "deviceform"}}<form class="stack" {{if .New}}hx-post="/devices"{{else}}hx-post="/devices/{{.Dev.ID}}"{{end}} hx-target="#modal-body">
-  <div class="modalhead"><h2>{{if .New}}Add device{{else}}Edit {{.Dev.Name}}{{end}}</h2><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="modalhead"><div><h2>{{if .New}}Add device{{else}}Edit {{.Dev.Name}}{{end}}</h2><p class="muted">{{if .New}}Wake it over the network and manage it from its card.{{else}}Changes apply as soon as you save.{{end}}</p></div><button type="button" class="btn ghost icon" data-close aria-label="Close">{{icon "x"}}</button></div>
   {{template "msgs" .}}
   <div class="cols">
     <label>Name <input name="name" value="{{.Dev.Name}}" maxlength="64" required placeholder="Gaming PC" autofocus></label>
@@ -261,7 +220,7 @@
   </div>
 </form>{{end}}
 
-{{define "scan"}}{{template "head" .}}{{template "nav" .}}
+{{define "scan"}}{{template "head" .}}{{template "topbar" .}}
 <main class="wrap">
   <div class="pagehead"><div><h1>Scan network</h1><p class="muted">Find the machines on this server's local networks and add them in one click.</p></div></div>
   <div id="scanbox" class="card pad scanbox" aria-live="polite">
@@ -269,11 +228,11 @@
     <div class="grow">
       <h2 class="swap"><span class="idle">Look for devices</span><span class="busy">Scanning…</span></h2>
       <p class="muted swap"><span class="idle">Touches every address of each local network once (up to a /22). Takes a few seconds.</span><span class="busy">Knocking on every address. Results appear here as soon as it's done.</span></p>
-      <div class="scanbar" aria-hidden="true"></div>
     </div>
-    <button class="btn primary" hx-post="/scan" hx-target="#found" hx-indicator="#scanbox" hx-disabled-elt="this"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lbl swap"><span class="idle">Scan now</span><span class="busy">Scanning…</span></span></button>
+    <button class="btn primary" hx-post="/scan" hx-target="#found" hx-indicator="#scanbox" hx-disabled-elt="this">{{icon "search"}}<span class="lbl swap"><span class="idle">Scan now</span><span class="busy">Scanning…</span></span></button>
+    <div class="scanbar" aria-hidden="true"></div>
   </div>
-  <div id="found"{{if .Scanning}} hx-post="/scan?join" hx-trigger="load" hx-indicator="#scanbox"{{end}}>{{if and (not .Scanning) (not .ScannedAt.IsZero)}}{{template "found" .}}{{end}}</div>
+  <div id="found" data-rise{{if .Scanning}} hx-post="/scan?join" hx-trigger="load" hx-indicator="#scanbox"{{end}}>{{if and (not .Scanning) (not .ScannedAt.IsZero)}}{{template "found" .}}{{end}}</div>
 </main>
 {{template "foot" .}}{{end}}
 
@@ -292,9 +251,7 @@
 <p class="hint">Found {{len .Found}} {{ago .ScannedAt}}. A MAC shows only for machines on the same network segment as this server.</p>
 {{else}}<div class="empty card"><h2>Nothing found</h2><p class="hint">Scanned {{ago .ScannedAt}}.</p><p class="muted">Run WakeUpLan on the same network as your machines (in Docker: <code>network_mode: host</code>).</p></div>{{end}}{{end}}
 
-{{define "copyfield"}}<div class="cmd" x-data="copy"><pre x-ref="src" tabindex="0">{{.}}</pre><button type="button" class="copybtn" x-on:click="copy()" x-bind:data-done="done"><svg class="ico i-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg><svg class="ico i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg><span class="lbl" x-text="label">Copy</span></button></div>{{end}}
-
-{{define "settings"}}{{template "head" .}}{{template "nav" .}}
+{{define "settings"}}{{template "head" .}}{{template "topbar" .}}
 <main class="wrap">
   <div class="pagehead"><div><h1>Settings</h1><p class="muted">Shutdown access, users, email, sign-in providers and recent activity.</p></div></div>
   {{if not .New}}{{template "msgs" .}}{{end}}
@@ -333,8 +290,8 @@
         <div class="name"><b>{{.Name}}</b>{{if eq .Name $.User.Name}}<span class="you">You</span>{{end}}</div>
         {{if .Email}}<div class="mail muted">{{.Email}}</div>{{end}}
         <div class="badges">
-          {{if .Admin}}<span class="chip"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>Admin</span>{{else}}<span class="chip">User</span>{{end}}
-          {{if .TOTP}}<span class="chip ok"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>2FA on</span>{{else}}<span class="chip warn" title="Signs in with a password only">No 2FA</span>{{end}}
+          {{if .Admin}}<span class="chip">{{icon "shield"}}Admin</span>{{else}}<span class="chip">User</span>{{end}}
+          {{if .TOTP}}<span class="chip ok">{{icon "lock"}}2FA on</span>{{else}}<span class="chip warn" title="Signs in with a password only">No 2FA</span>{{end}}
           {{if not .Admin}}{{if .Limited}}<span class="chip">{{len .Devices}} of {{len $.Devs}} devices</span>{{else}}<span class="chip">All devices</span>{{end}}{{end}}
         </div>
         {{if not .Admin}}{{$u := .}}<details class="more"><summary>Devices {{.Name}} can use</summary>
@@ -351,11 +308,11 @@
         <span class="confirm" x-data="confirm" x-on:click.outside="close()"><button type="button" class="btn sm ghost danger-text" x-show="!open" x-on:click="toggle()">Delete</button><button class="btn sm danger" name="action" value="delete" x-show="open" x-cloak>Delete {{.Name}}</button></span>
 </form>{{end}}
     </li>{{end}}
-    <li class="adder"><button type="button" data-dialog="adduser"><span class="plus" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Add user</button></li></ul>
+    <li class="adder"><button type="button" data-dialog="adduser"><span class="plus" aria-hidden="true">{{icon "plus"}}</span>Add user</button></li></ul>
     <dialog id="adduser" class="sheet" aria-labelledby="adduser-h"{{if .New}} data-open{{end}}>
       <form method="post" action="/settings" class="adduser">
         <input type="hidden" name="action" value="add">
-        <div class="modalhead span"><h2 id="adduser-h">Add user</h2><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+        <div class="modalhead span"><div><h2 id="adduser-h">Add user</h2><p class="muted">They sign in with this username and password.</p></div><button type="button" class="btn ghost icon" data-close aria-label="Close">{{icon "x"}}</button></div>
         {{if .New}}<div class="span">{{template "msgs" .}}</div>{{end}}
         <label>Username <input name="name" pattern="[A-Za-z0-9_.\-]{2,32}" title="2 to 32 letters, digits, dots, dashes or underscores" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus></label>
         <fieldset class="seg"><legend>Role</legend><div class="segs">
@@ -414,12 +371,12 @@
 </main>
 {{template "foot" .}}{{end}}
 
-{{define "account"}}{{template "head" .}}{{template "nav" .}}
+{{define "account"}}{{template "head" .}}{{template "topbar" .}}
 <main class="wrap">
   <div class="pagehead"><div class="row"><span class="avatar lg av-{{hue .User.Name}}" aria-hidden="true">{{initials .User.Name}}</span><div><h1>{{.User.Name}}</h1><p class="muted">{{if .User.Admin}}Admin{{else}}User{{end}} account</p></div></div></div>
   {{if not (or .Codes .TOTPSecret .NewToken)}}{{template "msgs" .}}{{end}}
   <section class="card acard">
-    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
+    <header><span class="ibox" aria-hidden="true">{{icon "shieldcheck"}}</span>
       <div><h2>Two-factor authentication {{if .User.TOTP}}<span class="chip ok">On</span>{{else}}<span class="chip">Off</span>{{end}}</h2><p class="muted">A code from your phone on every login, so a stolen password isn't enough.</p></div>
       {{if not .User.TOTP}}<a class="btn primary" href="/account?2fa">Set up</a>{{end}}</header>
     {{if .User.TOTP}}<form method="post" action="/account" class="abody">
@@ -430,7 +387,7 @@
   </section>
   <form class="card acard" method="post" action="/account">
     <input type="hidden" name="action" value="email">
-    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+    <header><span class="ibox" aria-hidden="true">{{icon "mail"}}</span>
       <div><h2>Email {{if .User.Email}}<span class="chip ok">Added</span>{{end}}</h2><p class="muted">{{if .User.Email}}{{.User.Email}}: for{{else}}Add one for{{end}} password resets{{if .User.Admin}} and notifications{{end}}. Leave it empty to remove it.</p></div></header>
     <div class="abody">
       <div class="cols">
@@ -441,7 +398,7 @@
     </div>
   </form>
   <form class="card acard" method="post" action="/account">
-    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M17 6l3 3M14 9l2 2"/></svg></span>
+    <header><span class="ibox" aria-hidden="true">{{icon "key"}}</span>
       <div><h2>Password</h2><p class="muted">At least 10 characters. Changing it logs out your other sessions.</p></div></header>
     <div class="abody">
       <input type="text" name="username" value="{{.User.Name}}" autocomplete="username" hidden><label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
@@ -453,7 +410,7 @@
     </div>
   </form>
   {{if .Providers}}<section class="card acard">
-    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg></span>
+    <header><span class="ibox" aria-hidden="true">{{icon "link"}}</span>
       <div><h2>Linked sign-ins</h2><p class="muted">Log in with another account instead of your password.{{if .User.TOTP}} Two-factor is still asked for.{{end}}</p></div></header>
     <ul class="abody sessions">{{range $p := .Providers}}{{$l := ""}}{{$on := false}}{{range $.User.Links}}{{if eq .Provider $p.ID}}{{$on = true}}{{$l = .Label}}{{end}}{{end}}<li>
       <div class="grow"><b>{{$p.Name}}</b>{{if $on}} <span class="chip ok">Linked</span><div class="hint">{{$l}}</div>{{end}}</div>
@@ -462,7 +419,7 @@
     </li>{{end}}</ul>
   </section>{{end}}
   <section class="card acard">
-    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="m8 9-4 3 4 3M16 9l4 3-4 3M13.5 6l-3 12"/></svg></span>
+    <header><span class="ibox" aria-hidden="true">{{icon "code"}}</span>
       <div><h2>API tokens {{if .User.Tokens}}<span class="chip">{{len .User.Tokens}}</span>{{end}}</h2><p class="muted">Let scripts and Home Assistant wake and shut down {{if .User.Admin}}devices{{else}}your devices{{end}} as you. Tokens stay valid until you revoke them.</p></div></header>
     <div class="abody">
       {{if .User.Tokens}}<ul class="sessions">{{range .User.Tokens}}<li>
@@ -480,7 +437,7 @@
     </div>
   </section>
   <section class="card acard">
-    <header><span class="devicon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+    <header><span class="ibox" aria-hidden="true">{{icon "laptop"}}</span>
       <div><h2>Sessions <span class="chip">{{len .User.Sessions}} active</span></h2><p class="muted">Browsers logged in to your account. Log out any you don't recognise, for example after losing a laptop.</p></div></header>
     <div class="abody">
       <ul class="users sess">{{range .User.Sessions}}{{if eq .ID $.User.Cur}}<li>{{template "sess" .}}<span class="chip ok">This browser</span></li>{{end}}{{end}}
@@ -494,7 +451,7 @@
   {{if .NewToken}}
   <dialog class="sheet" data-open data-lock aria-labelledby="tok-h">
     <div class="stack">
-      <div><h2 id="tok-h">Copy your API token</h2><p class="muted">It isn't shown again. Send it in the <code>Authorization</code> header.</p></div>
+      <div class="modalhead"><div><h2 id="tok-h">Copy your API token</h2><p class="muted">It isn't shown again. Send it in the <code>Authorization</code> header.</p></div></div>
       {{template "msgs" .}}
       {{template "copyfield" .NewToken}}
       <p class="hint">For example:</p>
@@ -505,7 +462,7 @@
   {{else if .Codes}}
   <dialog class="sheet" data-open data-lock aria-labelledby="codes-h">
     <div class="stack">
-      <div><h2 id="codes-h">Save your recovery codes</h2><p class="muted">Each one signs you in once without your phone. They are not shown again.</p></div>
+      <div class="modalhead"><div><h2 id="codes-h">Save your recovery codes</h2><p class="muted">Each one signs you in once without your phone. They are not shown again.</p></div></div>
       {{template "msgs" .}}
       <div x-data="copy" data-label="Copy all codes" class="stack">
         <div class="codes" x-ref="src">{{range .Codes}}<span>{{.}}</span>
@@ -519,8 +476,7 @@
     <form class="stack" method="post" action="/account">
       <input type="hidden" name="action" value="2fa-on">
       <input type="hidden" name="secret" value="{{.TOTPSecret}}">
-      <div class="modalhead"><h2 id="tfa-h">Set up two-factor</h2><a class="btn ghost icon" href="/account" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a></div>
-      <p class="muted">Use an authenticator app such as 1Password, Google Authenticator or Bitwarden.</p>
+      <div class="modalhead"><div><h2 id="tfa-h">Set up two-factor</h2><p class="muted">Use an authenticator app such as 1Password, Google Authenticator or Bitwarden.</p></div><a class="btn ghost icon" href="/account" aria-label="Close">{{icon "x"}}</a></div>
       {{template "msgs" .}}
       <ol class="steps">
         <li><p>Scan this code with the app.</p>
@@ -535,5 +491,5 @@
   {{end}}
 </main>
 {{template "foot" .}}{{end}}
-{{define "sess"}}<span class="devicon" aria-hidden="true">{{if phone .Agent}}<svg class="ico" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>{{else}}<svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>{{end}}</span>
+{{define "sess"}}<span class="ibox" aria-hidden="true">{{if phone .Agent}}{{icon "phone"}}{{else}}{{icon "laptop"}}{{end}}</span>
 <div class="grow"><b>{{agent .Agent}}</b><span class="hint">{{.IP}} · active {{ago .Seen}} · signed in {{.Created.Format "Jan 2"}}</span></div>{{end}}

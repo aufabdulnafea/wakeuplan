@@ -5,9 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -22,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aufabdulnafea/tessera"
 )
 
 //go:embed ui.html
@@ -74,16 +74,6 @@ type card struct {
 	NextWake, NextShutdown time.Time
 }
 
-// initials gives an avatar's letters: "jane.doe" is "JD", "admin" is "A".
-func initials(name string) string {
-	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '_' || r == '-' })
-	out := ""
-	for _, p := range parts[:min(len(parts), 2)] {
-		out += strings.ToUpper(string([]rune(p)[:1]))
-	}
-	return out
-}
-
 // agent names a browser from its User-Agent, like "Firefox on Linux".
 func agent(ua string) string {
 	name := func(pairs ...string) string {
@@ -105,57 +95,24 @@ func agent(ua string) string {
 	return "Unknown browser"
 }
 
-// assetVersion changes with the static files, so a browser never pairs new pages with cached old CSS or JS.
-var assetVersion = func() string {
+// appVersion busts the cache for the app's own stylesheet; tessera.Version covers the kit's files.
+var appVersion = func() string {
+	b, _ := staticFS.ReadFile("static/app.css")
 	h := fnv.New32a()
-	for _, f := range []string{"static/app.css", "static/app.js", "static/htmx.min.js", "static/alpine.min.js"} {
-		b, _ := staticFS.ReadFile(f)
-		h.Write(b)
-	}
+	h.Write(b)
 	return strconv.FormatUint(uint64(h.Sum32()), 36)
 }()
 
 func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 	funcs := template.FuncMap{
-		"themejs": func() template.JS { return themeJS },
 		"newprov": func() Provider { return Provider{} },
-		"ago": func(t time.Time) string {
-			d := time.Since(t).Round(time.Second)
-			switch {
-			case d < 10*time.Second:
-				return "just now"
-			case d < time.Minute:
-				return strconv.Itoa(int(d.Seconds())) + "s ago"
-			case d < time.Hour:
-				return strconv.Itoa(int(d.Minutes())) + "m ago"
-			case d < 48*time.Hour:
-				return strconv.Itoa(int(d.Hours())) + "h ago"
-			}
-			return t.Format("Jan 2")
-		},
-		"initials": initials,
-		"agent":    agent,
+		"agent":   agent,
 		"phone": func(ua string) bool {
 			return strings.Contains(ua, "Mobi") || strings.Contains(ua, "Android") || strings.Contains(ua, "iPad")
 		},
-		"assetv": func() string { return assetVersion },
-		// hue picks one of 8 avatar colours, the same one for a name every time.
-		"hue": func(name string) uint32 {
-			h := fnv.New32a()
-			h.Write([]byte(name))
-			return h.Sum32() % 8
-		},
-		"when": func(t time.Time) string {
-			if time.Until(t) < 24*time.Hour && t.Day() == time.Now().Day() {
-				return "today " + t.Format("15:04")
-			}
-			if time.Until(t) < 7*24*time.Hour {
-				return t.Format("Mon 15:04")
-			}
-			return t.Format("Jan 2 15:04")
-		},
+		"appv": func() string { return appVersion },
 	}
-	s := &server{st: st, secret: []byte(st.Secret), tmpl: template.Must(template.New("").Funcs(funcs).Parse(uiHTML)),
+	s := &server{st: st, secret: []byte(st.Secret), tmpl: template.Must(tessera.Templates(funcs).Parse(uiHTML)),
 		lim: limiter{m: map[string]*attempts{}}, trustProxy: trustProxy, setupCode: setupCode}
 
 	mux := http.NewServeMux()
@@ -210,26 +167,10 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 		w.Header().Set("Cache-Control", cc)
 		static.ServeHTTP(w, r)
 	})
+	mux.Handle("GET /ui/", tessera.Static())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
-	// Rejects cross-site form posts (CSRF) by Sec-Fetch-Site/Origin.
-	return securityHeaders(http.NewCrossOriginProtection().Handler(limitBody(mux)))
-}
-
-// themeJS runs inline in <head> so the saved theme applies before first paint; the CSP allows it by hash.
-const themeJS = `try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}`
-
-var csp = "default-src 'none'; script-src 'self' 'sha256-" + func() string { h := sha256.Sum256([]byte(themeJS)); return base64.StdEncoding.EncodeToString(h[:]) }() + "'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-
-func securityHeaders(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hd := w.Header()
-		hd.Set("Content-Security-Policy", csp)
-		hd.Set("X-Content-Type-Options", "nosniff")
-		hd.Set("Referrer-Policy", "same-origin") // not no-referrer: that makes browsers send "Origin: null" on form posts, failing the CSRF check over plain http
-		hd.Set("Cross-Origin-Opener-Policy", "same-origin")
-		hd.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		h.ServeHTTP(w, r)
-	})
+	// CSP and security headers, and rejects cross-site form posts (CSRF) by Sec-Fetch-Site/Origin.
+	return tessera.Secure(limitBody(mux))
 }
 
 func limitBody(h http.Handler) http.Handler {
@@ -261,23 +202,12 @@ func (s *server) auth(admin bool, h func(http.ResponseWriter, *http.Request, *Us
 }
 
 func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name string, p page) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	if err := s.tmpl.ExecuteTemplate(w, name, p); err != nil {
-		log.Printf("render %s: %v", name, err)
-	}
+	tessera.Render(w, s.tmpl, code, name, p)
 }
 
 // toast answers an htmx request with no content and a message for the toast list.
 func toast(w http.ResponseWriter, msg string, ok bool, extra ...string) {
-	ev := map[string]any{"toast": map[string]any{"msg": msg, "ok": ok}}
-	for _, e := range extra {
-		ev[e] = true
-	}
-	b, _ := json.Marshal(ev)
-	w.Header().Set("HX-Trigger", string(b))
-	w.WriteHeader(http.StatusNoContent)
+	tessera.Toast(w, msg, ok, extra...)
 }
 
 // cards are the devices u may use, with their status.
@@ -317,11 +247,8 @@ func (s *server) grid(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	sum := sha256.Sum256(b.Bytes())
-	v := hex.EncodeToString(sum[:8])
-	w.Header().Set("X-Grid", v)
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Header.Get("X-Grid") == v {
-		w.WriteHeader(http.StatusNoContent)
+	if tessera.Unchanged(w, r, hex.EncodeToString(sum[:8])) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

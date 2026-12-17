@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aufabdulnafea/tessera"
 )
 
 func init() { bcryptCost = 4 } // fast tests
@@ -50,14 +52,6 @@ func TestCron(t *testing.T) {
 	for _, bad := range []string{"", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "*/0 * * * *", "5-1 * * * *", "a * * * *"} {
 		if _, err := parseCron(bad); err == nil {
 			t.Errorf("%q: want an error", bad)
-		}
-	}
-}
-
-func TestInitials(t *testing.T) {
-	for in, want := range map[string]string{"admin": "A", "jane.doe": "JD", "a_b-c": "AB", "-x": "X", "": ""} {
-		if got := initials(in); got != want {
-			t.Errorf("initials(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -307,7 +301,7 @@ func TestFlows(t *testing.T) {
 		t.Fatal(csp)
 	}
 	// The inline theme script must reach the page unescaped, or its CSP hash won't match and it is blocked.
-	if b, _ := io.ReadAll(c.do("GET", "/login", nil).Body); !strings.Contains(string(b), "<script>"+themeJS+"</script>") {
+	if b, _ := io.ReadAll(c.do("GET", "/login", nil).Body); !strings.Contains(string(b), "<script>"+tessera.ThemeJS+"</script>") {
 		t.Fatal("inline theme script altered by the template")
 	}
 

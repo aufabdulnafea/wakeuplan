@@ -1,3 +1,5 @@
+github.com/aufabdulnafea/tessera v0.0.0-20261216233718-57c6fe9b64f8 h1:NSW3AoRT8KSOXEGikHPNSpgO14YXn6Gi1x0UQcOyxZY=
+github.com/aufabdulnafea/tessera v0.0.0-20261216233718-57c6fe9b64f8/go.mod h1:Vqm4U1YtAciLJ3Eiu74fluvqbNj3r3R59MhKC+mOsMU=
 github.com/boombuler/barcode v1.1.1 h1:L7a025eARYfC7mcb3RblJnqeyWsYBuOEMWP3CauuqkA=
 github.com/boombuler/barcode v1.1.1/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=
 golang.org/x/crypto v0.61.0 h1:+NM0C+V6ik1W6g+IfnOCluS/oMe9xRcsUPWL5QRmLqU=
