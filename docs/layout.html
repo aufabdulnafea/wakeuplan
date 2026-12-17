@@ -67,24 +67,23 @@
   <section class="hero">
     <span class="pill ok live"><i></i>One Go binary · no database</span>
     <h1>Wake, shut down and schedule<br><span class="grad">every machine on your LAN.</span></h1>
-    <p class="lead">WakeUpLan is a small, secure web app for Wake-on-LAN, SSH shutdown, live status, network scans and cron schedules. Built with htmx, Alpine and the Tessera UI kit.</p>
+    <p class="lead">WakeUpLan is a small, secure web app for Wake&#8209;on&#8209;LAN, SSH shutdown, live status, network scans and cron schedules. Built with htmx, Alpine and the Tessera UI kit.</p>
     <div class="row hero-cta">
       <a class="btn primary" href="/docs/install">{{icon "zap"}}Get started</a>
       <a class="btn" href="{{template "repo"}}">{{icon "code"}}View on GitHub</a>
     </div>
     <div class="sh hero-cmd">{{template "copyfield" "docker compose up -d --build"}}</div>
-  </section>
-
-  <section class="hero-demo" inert aria-label="Example devices">
+    <div class="hero-demo" inert aria-label="Example devices">
     <div class="grid">
       {{template "demotile" (dict "Name" "Workstation" "IP" "192.168.1.20" "MAC" "3c:7c:3f:12:ab:cd" "Seen" "Now" "Up" true "Icon" "monitor" "Ports" "22 · 3389" "Sched" "Wake 07:30")}}
       {{template "demotile" (dict "Name" "NAS" "IP" "192.168.1.5" "MAC" "00:11:32:9a:4e:01" "Seen" "2 h ago" "Up" false "Icon" "server" "Ports" "445 · 5000" "Sched" "Off 23:00")}}
       {{template "demotile" (dict "Name" "Media PC" "IP" "192.168.1.31" "MAC" "b4:2e:99:70:1c:5f" "Seen" "Now" "Up" true "Icon" "tv" "Ports" "8096" "Sched" "Weekdays")}}
     </div>
+    </div>
   </section>
 
   <section class="features">
-    <h2>Everything you need, nothing you don't</h2>
+    <div class="shead"><span class="eyebrow">Features</span><h2>Everything you need, nothing you don't</h2><p class="muted">One small binary covers waking, powering off, watching and scheduling every machine you own.</p></div>
     <div class="fgrid">
       {{template "feature" (dict "Icon" "zap" "Title" "Wake-on-LAN" "Text" "Magic packets to every local broadcast address, or the one you choose." "Href" "/docs/devices")}}
       {{template "feature" (dict "Icon" "power" "Title" "Shutdown over SSH" "Text" "Power off, restart or sleep with a key restricted to exactly those commands." "Href" "/docs/shutdown")}}
@@ -99,18 +98,18 @@
   </section>
 
   <section class="start">
-    <div>
-      <h2>Up in a minute</h2>
-      <p class="muted">Three commands from clone to your first wake.</p>
-    </div>
-    <ol class="steps">
-      <li><h3>Clone and start</h3><div class="sh">{{template "copyfield" "git clone https://github.com/aufabdulnafea/wakeuplan && cd wakeuplan && docker compose up -d --build"}}</div></li>
+    <div class="shead"><span class="eyebrow">Quick start</span><h2>Up in a minute</h2><p class="muted">From clone to your first wake. Docker with host networking is all you need.</p></div>
+    <ol class="steps card">
+      <li><h3>Clone the repo</h3><div class="sh">{{template "copyfield" "git clone https://github.com/aufabdulnafea/wakeuplan"}}</div></li>
+      <li><h3>Start it</h3><div class="sh">{{template "copyfield" "cd wakeuplan && docker compose up -d --build"}}</div></li>
       <li><h3>Get the setup code</h3><div class="sh">{{template "copyfield" "docker compose logs wakeuplan | grep \"setup code\""}}</div></li>
       <li><h3>Open the app</h3><p class="muted">Go to <code>http://localhost:8080</code>, enter the code and create the admin account. <a href="/docs/first-run">What next?</a></p></li>
     </ol>
   </section>
 </main>
-<footer class="foot"><div>{{template "logo"}}<span>WakeUpLan · MIT licence · built with <a href="https://github.com/aufabdulnafea/tessera">Tessera</a></span></div></footer>
+<footer class="foot"><div>{{template "logo"}}<span>WakeUpLan · MIT licence</span>
+  <nav aria-label="Footer"><a href="/docs/introduction">Docs</a><a href="/docs/api">API</a><a href="{{template "repo"}}">GitHub</a><a href="https://github.com/aufabdulnafea/tessera">Built with Tessera</a></nav>
+</div></footer>
 {{template "search" .}}
 {{template "foot" .}}{{end}}
 
