@@ -1,0 +1,131 @@
+{{define "appname"}}WakeUpLan docs{{end}}
+{{define "headextra"}}<meta name="description" content="WakeUpLan: wake, shut down and schedule the machines on your network.">
+<link rel="icon" href="/docs-static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/docs-static/docs.css?v={{assetv}}">
+<script src="/docs-static/docs.js?v={{assetv}}" defer></script>{{end}}
+{{define "logo"}}<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor" fill-opacity=".14"/><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M16 8.5v6.5"/><path d="M11.4 11.2a7 7 0 1 0 9.2 0"/></g></svg>{{end}}
+
+{{define "repo"}}https://github.com/aufabdulnafea/wakeuplan{{end}}
+
+{{define "header"}}<header class="dh"><div class="dh-in">
+  {{if .Doc.Slug}}<button type="button" class="btn ghost icon dh-menu" data-dialog="navsheet" aria-label="Menu">{{icon "menu"}}</button>{{end}}
+  <a class="brand" href="/">{{template "logo"}}<span>WakeUp<b>Lan</b></span></a>
+  <nav class="dh-links">
+    <a href="/docs/introduction"{{if .Section}} aria-current="true"{{end}}>Docs</a>
+    <a href="/docs/api">API</a>
+  </nav>
+  <button type="button" class="dh-search" data-dialog="search">{{icon "search"}}<span>Search docs…</span><kbd>Ctrl K</kbd></button>
+  <a class="btn ghost icon" href="{{template "repo"}}" title="GitHub" aria-label="GitHub">{{icon "code"}}</a>
+  {{template "thememenu"}}
+</div></header>{{end}}
+
+{{define "search"}}<dialog id="search" class="sheet search" aria-label="Search docs">
+  <div>
+    <label class="search-in">{{icon "search"}}<span class="sr">Search docs</span><input type="search" placeholder="Search docs…" autocomplete="off" autofocus></label>
+    <ul class="search-list">{{range .Sections}}{{$s := .Title}}{{range .Docs}}
+      <li><a href="/docs/{{.Slug}}"><b>{{.Title}}</b><span class="hint">{{$s}} · {{.Desc}}</span></a></li>{{end}}{{end}}
+    </ul>
+    <p class="hint search-none" hidden>No results.</p>
+  </div>
+</dialog>{{end}}
+
+{{define "docpage"}}{{template "head" .}}
+{{template "header" .}}
+<div class="dl">
+  <aside class="side" aria-label="Docs">{{template "sidenav" .}}</aside>
+  <main class="doc" id="doc">
+    <nav class="crumbs" aria-label="Breadcrumb"><ol><li>Docs</li><li>{{.Section}}</li><li aria-current="page">{{.Doc.Title}}</li></ol></nav>
+    <h1>{{.Doc.Title}}</h1>
+    <p class="lead">{{.Doc.Desc}}</p>
+    {{render (printf "doc/%s" .Doc.Slug) .}}
+    <nav class="pager" aria-label="Pages">
+      {{with .Prev}}<a class="btn ghost" href="/docs/{{.Slug}}" rel="prev">{{icon "chevleft"}}{{.Title}}</a>{{else}}<span></span>{{end}}
+      {{with .Next}}<a class="btn ghost" href="/docs/{{.Slug}}" rel="next">{{.Title}}{{icon "chevright"}}</a>{{end}}
+    </nav>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul id="toc"></ul></aside>
+</div>
+<dialog id="navsheet" class="sheet" aria-label="Docs">
+  <div>{{template "modalhead" (dict "Title" "WakeUpLan docs")}}<div class="side">{{template "sidenav" .}}</div></div>
+</dialog>
+{{template "search" .}}
+{{template "foot" .}}{{end}}
+
+{{define "sidenav"}}{{$cur := .Doc.Slug}}{{range .Sections}}<div class="side-sec">
+  <h4>{{.Title}}</h4>
+  {{range .Docs}}<a href="/docs/{{.Slug}}"{{if eq .Slug $cur}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
+</div>{{end}}{{end}}
+
+{{/* a code block with a copy button: {{template "code" `source`}} */}}
+{{define "code"}}<div class="code" x-data="copy"><pre x-ref="src" tabindex="0">{{.}}</pre><button type="button" class="code-copy" x-on:click="copy()" x-bind:data-done="done" aria-label="Copy code">{{icon "copy" "i-copy"}}{{icon "check" "i-done"}}</button></div>{{end}}
+{{define "note"}}<div class="callout">{{icon "info"}}<div>{{.}}</div></div>{{end}}
+
+{{/* ---------- landing page ---------- */}}
+{{define "home"}}{{template "head" .}}
+{{template "header" .}}
+<main class="home">
+  <section class="hero">
+    <span class="pill ok live"><i></i>One Go binary · no database</span>
+    <h1>Wake, shut down and schedule<br><span class="grad">every machine on your LAN.</span></h1>
+    <p class="lead">WakeUpLan is a small, secure web app for Wake-on-LAN, SSH shutdown, live status, network scans and cron schedules. Built with htmx, Alpine and the Tessera UI kit.</p>
+    <div class="row hero-cta">
+      <a class="btn primary" href="/docs/install">{{icon "zap"}}Get started</a>
+      <a class="btn" href="{{template "repo"}}">{{icon "code"}}View on GitHub</a>
+    </div>
+    <div class="sh hero-cmd">{{template "copyfield" "docker compose up -d --build"}}</div>
+  </section>
+
+  <section class="hero-demo" inert aria-label="Example devices">
+    <div class="grid">
+      {{template "demotile" (dict "Name" "Workstation" "IP" "192.168.1.20" "MAC" "3c:7c:3f:12:ab:cd" "Seen" "Now" "Up" true "Icon" "monitor" "Ports" "22 · 3389" "Sched" "Wake 07:30")}}
+      {{template "demotile" (dict "Name" "NAS" "IP" "192.168.1.5" "MAC" "00:11:32:9a:4e:01" "Seen" "2 h ago" "Up" false "Icon" "server" "Ports" "445 · 5000" "Sched" "Off 23:00")}}
+      {{template "demotile" (dict "Name" "Media PC" "IP" "192.168.1.31" "MAC" "b4:2e:99:70:1c:5f" "Seen" "Now" "Up" true "Icon" "tv" "Ports" "8096" "Sched" "Weekdays")}}
+    </div>
+  </section>
+
+  <section class="features">
+    <h2>Everything you need, nothing you don't</h2>
+    <div class="fgrid">
+      {{template "feature" (dict "Icon" "zap" "Title" "Wake-on-LAN" "Text" "Magic packets to every local broadcast address, or the one you choose." "Href" "/docs/devices")}}
+      {{template "feature" (dict "Icon" "power" "Title" "Shutdown over SSH" "Text" "Power off, restart or sleep with a key restricted to exactly those commands." "Href" "/docs/shutdown")}}
+      {{template "feature" (dict "Icon" "activity" "Title" "Live status" "Text" "TCP probes every 2 s, no root or ICMP. Service ports shown open or closed." "Href" "/docs/devices")}}
+      {{template "feature" (dict "Icon" "search" "Title" "Network scan" "Text" "Find machines and their MACs on your LANs. Adding one takes a click." "Href" "/docs/scan")}}
+      {{template "feature" (dict "Icon" "calendar" "Title" "Schedules" "Text" "A cron expression per device for waking and for shutting down." "Href" "/docs/schedules")}}
+      {{template "feature" (dict "Icon" "users" "Title" "Users & 2FA" "Text" "Admins and users, per-device access, TOTP, sessions and an activity log." "Href" "/docs/users")}}
+      {{template "feature" (dict "Icon" "key" "Title" "OpenID Connect" "Text" "Sign in with Google, GitHub, Authentik or any OAuth 2.0 provider." "Href" "/docs/providers")}}
+      {{template "feature" (dict "Icon" "mail" "Title" "Email" "Text" "Password resets, change notices and alerts for failed actions over SMTP." "Href" "/docs/email")}}
+      {{template "feature" (dict "Icon" "terminal" "Title" "API" "Text" "Bearer tokens for scripts and Home Assistant." "Href" "/docs/api")}}
+    </div>
+  </section>
+
+  <section class="start">
+    <div>
+      <h2>Up in a minute</h2>
+      <p class="muted">Three commands from clone to your first wake.</p>
+    </div>
+    <ol class="steps">
+      <li><h3>Clone and start</h3><div class="sh">{{template "copyfield" "git clone https://github.com/aufabdulnafea/wakeuplan && cd wakeuplan && docker compose up -d --build"}}</div></li>
+      <li><h3>Get the setup code</h3><div class="sh">{{template "copyfield" "docker compose logs wakeuplan | grep \"setup code\""}}</div></li>
+      <li><h3>Open the app</h3><p class="muted">Go to <code>http://localhost:8080</code>, enter the code and create the admin account. <a href="/docs/first-run">What next?</a></p></li>
+    </ol>
+  </section>
+</main>
+<footer class="foot"><div>{{template "logo"}}<span>WakeUpLan · MIT licence · built with <a href="https://github.com/aufabdulnafea/tessera">Tessera</a></span></div></footer>
+{{template "search" .}}
+{{template "foot" .}}{{end}}
+
+{{define "demotile"}}<article class="tile">
+  <header>
+    <div class="ibox">{{icon .Icon}}</div>
+    <div class="grow"><h2>{{.Name}}</h2><p class="mono muted">{{.IP}}</p></div>
+    {{if .Up}}<span class="pill ok live"><i></i>Online</span>{{else}}<span class="pill"><i></i>Offline</span>{{end}}
+  </header>
+  <dl><div><dt>MAC</dt><dd class="mono">{{.MAC}}</dd></div><div><dt>Last seen</dt><dd>{{.Seen}}</dd></div></dl>
+  <div class="tags"><span class="chip mono">{{.Ports}}</span><span class="chip">{{icon "clock"}}{{.Sched}}</span></div>
+  <footer>
+    {{if .Up}}<button type="button" class="btn main">{{icon "power"}}<span class="lbl">Shut down</span></button>{{else}}<button type="button" class="btn primary main">{{icon "zap"}}<span class="lbl">Wake</span></button>{{end}}
+    <button type="button" class="btn ghost icon" aria-label="Edit">{{icon "edit"}}</button>
+  </footer>
+</article>{{end}}
+
+{{define "feature"}}<a class="feature" href="{{.Href}}"><div class="ibox">{{icon .Icon}}</div><h3>{{.Title}}</h3><p class="muted">{{.Text}}</p></a>{{end}}

@@ -1,0 +1,269 @@
+{{/* ---------- Getting started ---------- */}}
+
+{{define "doc/introduction"}}
+<p>WakeUpLan is one Go binary (about 10 MB) with no database. It runs on any always-on box on your network (a Raspberry Pi, a NAS, a home server) and gives everyone in the house a calm, phone-friendly page to wake and power off the machines they're allowed to use.</p>
+<div class="ex-preview" inert>
+  <div class="grid">
+    {{template "demotile" (dict "Name" "Workstation" "IP" "192.168.1.20" "MAC" "3c:7c:3f:12:ab:cd" "Seen" "Now" "Up" true "Icon" "monitor" "Ports" "22 · 3389" "Sched" "Wake 07:30")}}
+    {{template "demotile" (dict "Name" "NAS" "IP" "192.168.1.5" "MAC" "00:11:32:9a:4e:01" "Seen" "2 h ago" "Up" false "Icon" "server" "Ports" "445 · 5000" "Sched" "Off 23:00")}}
+  </div>
+</div>
+<h2 id="features">Features</h2>
+<ul>
+  <li><b>Wake-on-LAN:</b> sends magic packets to every local broadcast address, or to the one you set.</li>
+  <li><b>Shutdown, restart and sleep over SSH</b> with the app's own ed25519 key, which you can restrict to running only those commands.</li>
+  <li><b>Live status:</b> every 2 s it tries common TCP ports, and calls a device offline only after two misses in a row. No root or ICMP needed.</li>
+  <li><b>Network scan:</b> finds machines and their MACs on the local networks.</li>
+  <li><b>Schedules:</b> a standard cron expression per device for waking and for shutting down.</li>
+  <li><b>Users:</b> admins manage everything; users can only wake and shut down, optionally limited to some devices. 2FA, OpenID Connect / OAuth 2.0 sign-in and an activity log are built in.</li>
+  <li><b>Email:</b> password resets, password-change notices and alerts for failed actions.</li>
+  <li><b>API:</b> tokens for scripts and Home Assistant.</li>
+</ul>
+<h2 id="stack">How it's built</h2>
+<p>The server is plain Go with the standard library's router. Pages are Go templates styled by the <a href="https://github.com/aufabdulnafea/tessera">Tessera</a> UI kit, with htmx and Alpine (CSP build) for interactivity. All state lives in one JSON file written with mode <code>0600</code>.</p>
+{{end}}
+
+{{define "doc/install"}}
+<h2 id="docker">Docker Compose</h2>
+<p>The recommended way. The bundled <code>compose.yaml</code> runs a read-only, distroless container with every capability dropped.</p>
+{{template "code" `git clone https://github.com/aufabdulnafea/wakeuplan
+cd wakeuplan
+docker compose up -d --build
+docker compose logs wakeuplan | grep "setup code"`}}
+<div class="msg warn" role="note">{{icon "alert"}}<div><b>Host networking is required</b><p>Magic packets are LAN broadcasts, and the scan reads the host's ARP table, so the container uses <code>network_mode: host</code>.</p></div></div>
+<p>The compose file listens on <code>127.0.0.1:8080</code>, so only the host itself can reach it: put a reverse proxy in front, or change <code>-listen</code> to <code>:8080</code> to open it to your LAN. Set <code>TZ</code> to your time zone, because schedules run in it.</p>
+{{template "code" `services:
+  wakeuplan:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: Europe/Berlin # schedules run in this time zone
+    command: ["-data", "/data/wakeuplan.json", "-listen", "127.0.0.1:8080"]
+    volumes:
+      - ./data:/data`}}
+<h2 id="binary">Without Docker</h2>
+<p>You need Go 1.26 or newer.</p>
+{{template "code" `go build -o wakeuplan .
+./wakeuplan -listen :8080 -data data/wakeuplan.json`}}
+<p>See <a href="/docs/flags">Command-line flags</a> for every option.</p>
+<h2 id="https">Behind HTTPS</h2>
+<p>If you expose WakeUpLan beyond your LAN, put it behind a TLS reverse proxy such as Caddy or Traefik, and start it with <code>-trust-proxy</code> so it reads the client address and scheme from <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code>.</p>
+{{template "code" `wakeuplan.example.com {
+	reverse_proxy 127.0.0.1:8080
+}`}}
+{{end}}
+
+{{define "doc/first-run"}}
+<ol class="steps">
+  <li><h3>Find the setup code</h3><p class="muted">A new install prints a one-time setup code to its log, so a stranger on your network can't claim it before you do.</p><div class="sh">{{template "copyfield" "docker compose logs wakeuplan | grep \"setup code\""}}</div></li>
+  <li><h3>Create the admin account</h3><p class="muted">Open <code>http://localhost:8080</code>, enter the code, and choose a username and a long password.</p></li>
+  <li><h3>Add a device</h3><p class="muted">Use <a href="/docs/scan">Scan</a> to find machines, or add one by hand with its name, MAC and IP address.</p></li>
+  <li><h3>Enable Wake-on-LAN on the target</h3><p class="muted">Turn it on in the BIOS/UEFI and in the OS network adapter settings. On Linux: <code>sudo ethtool -s eth0 wol g</code>.</p></li>
+  <li><h3>Optional: set up shutdown</h3><p class="muted">Follow <a href="/docs/shutdown">Shutdown over SSH</a> to add power-off, restart and sleep buttons.</p></li>
+</ol>
+{{end}}
+
+{{/* ---------- Guides ---------- */}}
+
+{{define "doc/devices"}}
+<p>A device is a machine you can wake. Admins add and edit devices; users see only the devices they're allowed to use.</p>
+<h2 id="fields">Device settings</h2>
+<div class="props"><table>
+  <thead><tr><th>Field</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td>Name</td><td>Shown on the tile.</td></tr>
+    <tr><td>MAC</td><td>The address the magic packet wakes.</td></tr>
+    <tr><td>IP</td><td>Probed for status; used for SSH shutdown.</td></tr>
+    <tr><td>Broadcast</td><td>Where to send the magic packet. Empty sends it to every local broadcast address.</td></tr>
+    <tr><td>SSH user, port</td><td>Needed for shutdown. Empty means no shutdown button.</td></tr>
+    <tr><td>Shutdown, restart, sleep commands</td><td>Run on the target over SSH. An empty restart or sleep command hides that button.</td></tr>
+    <tr><td>Wake / shutdown schedule</td><td>Cron expressions; see <a href="/docs/schedules">Schedules</a>.</td></tr>
+    <tr><td>Ports</td><td>Service ports shown on the tile as open or closed, such as <code>22</code> or <code>3389</code>.</td></tr>
+    <tr><td>URL</td><td>The device's own web page, linked from its name.</td></tr>
+  </tbody>
+</table></div>
+<h2 id="status">Live status</h2>
+<p>Every 2 seconds WakeUpLan tries a few common TCP ports on each device. A device is called offline only after two misses in a row, so a dropped probe doesn't make it flicker. This needs no root and no ICMP.</p>
+<p>While a device is waking, shutting down, restarting or going to sleep, its buttons are disabled and further actions are refused until it settles.</p>
+<h2 id="wol">How Wake-on-LAN works</h2>
+<p>A magic packet is a UDP broadcast holding the target's MAC address repeated 16 times. The network card listens for it while the machine is off. Broadcasts don't cross routers, so WakeUpLan must run on the same LAN (or VLAN) as the machines it wakes, or you must set a directed broadcast address the router forwards.</p>
+{{end}}
+
+{{define "doc/shutdown"}}
+<p>WakeUpLan powers machines off by running a command on them over SSH, with its own ed25519 key. The key line it gives you only lets that key run the shutdown, restart and suspend commands, so even a leaked key can do nothing else.</p>
+<h2 id="linux">Linux target</h2>
+<ol class="steps">
+  <li><h3>Authorize the key</h3><p class="muted">Copy the key line from <b>Settings</b> into the SSH user's <code>~/.ssh/authorized_keys</code> on the target. Its forced command runs only <code>sudo shutdown -h now</code>, <code>sudo shutdown -r now</code> or <code>sudo systemctl suspend</code>.</p></li>
+  <li><h3>Allow the commands without a password</h3><div class="sh">{{template "copyfield" "sudo visudo -f /etc/sudoers.d/wakeuplan"}}</div>{{template "code" `youruser ALL=(root) NOPASSWD: /usr/sbin/shutdown, /usr/bin/systemctl suspend`}}</li>
+  <li><h3>Set the SSH user</h3><p class="muted">In the device's settings, set the SSH user. Fill in the restart and sleep commands to show those buttons.</p></li>
+</ol>
+<h2 id="windows">Windows target</h2>
+<p>Install the OpenSSH Server optional feature, add the key to the user's authorized keys, and use the command <code>shutdown /s /t 0</code>.</p>
+<h2 id="hostkey">Host key pinning</h2>
+<p>The target's SSH host key is pinned on the first connection. If it changes later, WakeUpLan refuses to connect. After reinstalling the target, tick <b>Forget the pinned SSH host key</b> in the device's settings. Changing the device's address also resets it.</p>
+<div class="msg warn" role="note">{{icon "alert"}}<div><b>Upgrading from the older key line?</b><p>If your <code>authorized_keys</code> still has <code>command="sudo shutdown -h now"</code>, replace it with the new line before using restart or sleep: the old one shuts the machine down whatever is asked.</p></div></div>
+{{end}}
+
+{{define "doc/scan"}}
+<p>Admins can open <b>Scan</b> to find the machines on every local network the server is attached to. Each result shows its IP and MAC; adding one as a device takes a click, with the name, MAC and IP filled in.</p>
+<p>The scan reads the host's ARP table after probing the subnet, which is why the Docker container needs host networking.</p>
+{{template "note" "A machine that is already off may not appear. Scan while it's on, add it, then you can wake it any time."}}
+{{end}}
+
+{{define "doc/schedules"}}
+<p>Each device can have one schedule for waking and one for shutting down. Both use standard cron syntax, in the server's time zone (<code>TZ</code>).</p>
+{{template "code" `┌───────────── minute (0–59)
+│ ┌─────────── hour (0–23)
+│ │ ┌───────── day of month (1–31)
+│ │ │ ┌─────── month (1–12)
+│ │ │ │ ┌───── day of week (0–6, Sunday = 0)
+│ │ │ │ │
+* * * * *`}}
+<h2 id="examples">Examples</h2>
+<div class="props"><table>
+  <thead><tr><th>Expression</th><th>Runs</th></tr></thead>
+  <tbody>
+    <tr><td><code>30 7 * * 1-5</code></td><td>Weekdays at 07:30</td></tr>
+    <tr><td><code>0 23 * * *</code></td><td>Every night at 23:00</td></tr>
+    <tr><td><code>0 8 * * 6,0</code></td><td>Weekends at 08:00</td></tr>
+    <tr><td><code>@daily</code></td><td>Every day at midnight</td></tr>
+  </tbody>
+</table></div>
+{{end}}
+
+{{define "doc/users"}}
+<h2 id="roles">Roles</h2>
+<div class="props"><table>
+  <thead><tr><th>Role</th><th>Can</th></tr></thead>
+  <tbody>
+    <tr><td>Admin</td><td>Everything: devices, scan, users, providers, email and settings.</td></tr>
+    <tr><td>User</td><td>Wake and shut down devices, optionally only some of them (<b>Settings → Users</b>).</td></tr>
+  </tbody>
+</table></div>
+<h2 id="2fa">Two-factor authentication</h2>
+<p>Under <b>Account</b>, scan the QR code with any TOTP app (1Password, Aegis, Google Authenticator…) and confirm a code. Keep the recovery codes somewhere safe: each works once if you lose your phone.</p>
+<h2 id="sessions">Sessions</h2>
+<p><b>Account</b> lists every signed-in session and can log out any of them. Changing the password ends them all.</p>
+<h2 id="log">Activity log</h2>
+<p>Every wake, shutdown, sign-in and change is logged with who did it, including the token name for API calls. Failed actions are marked.</p>
+{{end}}
+
+{{define "doc/providers"}}
+<p>Admins add providers under <b>Settings</b>; each user then links their own account under <b>Account</b>. A provider account logs in only as the user who linked it, and 2FA is still asked for.</p>
+<h2 id="oidc">OpenID Connect</h2>
+<p>Give the provider a name, its issuer URL, and the client ID and secret. WakeUpLan discovers the endpoints from the issuer.</p>
+<div class="props"><table>
+  <thead><tr><th>Provider</th><th>Issuer</th></tr></thead>
+  <tbody>
+    <tr><td>Google</td><td><code>https://accounts.google.com</code></td></tr>
+    <tr><td>Microsoft</td><td><code>https://login.microsoftonline.com/&lt;tenant&gt;/v2.0</code></td></tr>
+    <tr><td>Authentik</td><td><code>https://auth.example.com/application/o/&lt;slug&gt;/</code></td></tr>
+  </tbody>
+</table></div>
+<h2 id="oauth">OAuth 2.0 without an issuer</h2>
+<p>For providers like GitHub, open <b>OAuth 2.0 without an issuer, or custom scopes</b> and fill in the authorization, token and user info URLs.</p>
+{{template "code" `Authorization URL  https://github.com/login/oauth/authorize
+Token URL          https://github.com/login/oauth/access_token
+User info URL      https://api.github.com/user`}}
+<h2 id="redirect">Redirect URL</h2>
+<p>Register this callback with the provider. <code>&lt;name&gt;</code> is the provider's name in lowercase; <b>Settings</b> shows the exact URL next to each provider.</p>
+{{template "code" `https://wakeuplan.example.com/oauth/<name>/callback`}}
+{{end}}
+
+{{define "doc/email"}}
+<p>Set up your SMTP server under <b>Settings → Email</b>. Users with an email address (set under <b>Account</b>) can then reset a forgotten password by email and are told when their password changes. Admins can get an email for failed actions, or for all activity.</p>
+<h2 id="address">Public address</h2>
+<p>Password-reset links point to the address you set in the email settings, never to the request's <code>Host</code> header, so a forged request can't send someone a link to another site. Links expire after an hour and stop working once used.</p>
+{{end}}
+
+{{define "doc/api"}}
+<p>Create a token under <b>Account</b> (it needs your password and is shown once). A token acts as its user, so it sees only that user's devices, and it works only on <code>/api</code>, never the web UI. Too many bad tokens from one address are blocked for 15 minutes.</p>
+<h2 id="list">List devices</h2>
+{{template "code" `curl -H "Authorization: Bearer wul_…" http://wakeuplan:8080/api/devices`}}
+{{template "code" `[
+  {
+    "id": "a1b2c3",
+    "name": "Workstation",
+    "ip": "192.168.1.20",
+    "mac": "3c:7c:3f:12:ab:cd",
+    "state": "up",
+    "up": true,
+    "last_seen": "2026-12-17T08:30:02Z",
+    "ports": [22, 3389],
+    "open_ports": [22],
+    "actions": ["wake", "shutdown", "reboot", "sleep"]
+  }
+]`}}
+<p><code>state</code> is one of <code>up</code>, <code>down</code>, <code>unknown</code>, <code>waking</code> or <code>stopping</code>. <code>actions</code> lists what this device supports.</p>
+<h2 id="actions">Act on a device</h2>
+{{template "code" `curl -X POST -H "Authorization: Bearer wul_…" http://wakeuplan:8080/api/devices/ID/wake
+# or …/shutdown, …/reboot, …/sleep`}}
+<p>Success answers <code>200</code> with <code>{"message": "…"}</code>. Errors answer <code>{"error": "…"}</code> with <code>400</code>, <code>401</code> (bad token), <code>404</code> (no such device, or not yours) or <code>429</code> (too many bad tokens).</p>
+<h2 id="ha">Home Assistant</h2>
+{{template "code" `rest_command:
+  wake_pc:
+    url: http://wakeuplan:8080/api/devices/ID/wake
+    method: post
+    headers:
+      authorization: !secret wakeuplan_bearer   # "Bearer wul_…"`}}
+{{end}}
+
+{{/* ---------- Reference ---------- */}}
+
+{{define "doc/flags"}}
+<div class="props"><table>
+  <thead><tr><th>Flag</th><th>Default</th><th>Description</th></tr></thead>
+  <tbody>
+    <tr><td><code>-listen</code></td><td><code>:8080</code></td><td>Address to serve on.</td></tr>
+    <tr><td><code>-data</code></td><td><code>data/wakeuplan.json</code></td><td>All state, written with mode <code>0600</code>. Keep it private: it holds the SSH key.</td></tr>
+    <tr><td><code>-trust-proxy</code></td><td>off</td><td>Trust <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code> from your reverse proxy.</td></tr>
+    <tr><td><code>-passwd NAME</code></td><td></td><td>Read a new password from stdin, turn off 2FA and end sessions for that user, then exit. Creates an admin if missing.</td></tr>
+    <tr><td><code>-healthcheck URL</code></td><td></td><td>GET the URL and exit 0 on HTTP 200. Used by the container healthcheck against <code>/healthz</code>.</td></tr>
+    <tr><td><code>-version</code></td><td></td><td>Print the version and exit.</td></tr>
+  </tbody>
+</table></div>
+<h2 id="env">Environment</h2>
+<p><code>TZ</code> sets the time zone schedules run in.</p>
+{{end}}
+
+{{define "doc/security"}}
+<ul>
+  <li>Passwords are stored as bcrypt hashes. Login and 2FA attempts are rate limited per IP and per account.</li>
+  <li>Sessions are HMAC-signed <code>HttpOnly</code>, <code>SameSite=Strict</code> cookies, each also listed on the server so it can be revoked.</li>
+  <li>Provider sign-in uses the authorization code flow with PKCE and a signed state cookie.</li>
+  <li>Cross-site requests are blocked with Go's <code>CrossOriginProtection</code>.</li>
+  <li>The Content Security Policy is strict and allows no inline script or style. Alpine runs from its CSP build.</li>
+  <li>No shell runs on the server: commands run only on the target, over SSH, with a key restricted by a forced command.</li>
+  <li>API tokens are stored as SHA-256 hashes, can be revoked under Account, and don't open the web UI.</li>
+  <li>The data file holds the session secret, the SSH key and the SMTP password, so it's written <code>0600</code>.</li>
+  <li>Password-reset links expire after an hour, work once, and never trust the request's <code>Host</code>. The form gives the same answer for unknown accounts, and is rate limited.</li>
+  <li>The container is distroless, runs as non-root, read-only, with every capability dropped.</li>
+</ul>
+{{template "note" "Put it behind HTTPS (Caddy, Traefik…) with -trust-proxy if you expose it beyond your LAN."}}
+{{end}}
+
+{{define "doc/troubleshooting"}}
+<h2 id="locked-out">Locked out</h2>
+<p>Set a new password from the command line. This also turns off that user's 2FA and ends their sessions:</p>
+{{template "code" `echo 'a new long password' | docker compose run --rm -T wakeuplan -data /data/wakeuplan.json -passwd admin`}}
+<h2 id="no-wake">The machine doesn't wake</h2>
+<ul>
+  <li>Check Wake-on-LAN is on in the BIOS/UEFI, and in the OS (<code>ethtool eth0 | grep Wake-on</code> should show <code>g</code>).</li>
+  <li>Windows: turn off <b>Fast startup</b>, and allow the adapter to wake the computer with magic packets.</li>
+  <li>Use a wired connection: most Wi-Fi cards can't wake from off.</li>
+  <li>Make sure the container uses host networking and runs on the same LAN or VLAN.</li>
+  <li>If the machine is on another subnet, set its directed broadcast address (such as <code>192.168.2.255</code>) and allow it on the router.</li>
+</ul>
+<h2 id="no-shutdown">Shutdown fails</h2>
+<ul>
+  <li>Check the SSH user and port in the device's settings, and that the key line is in that user's <code>authorized_keys</code>.</li>
+  <li>Check the sudoers rule lets the command run without a password.</li>
+  <li>"Host key changed": the target was reinstalled or its key rotated. Tick <b>Forget the pinned SSH host key</b> in the device's settings.</li>
+</ul>
+<h2 id="offline">A device shows offline while it's on</h2>
+<p>Status uses TCP probes, so a firewall that drops every port makes the machine look off. Open one port (such as SSH) to the server, or add a port you know is listening under the device's ports.</p>
+{{end}}
