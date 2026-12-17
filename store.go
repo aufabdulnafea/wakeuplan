@@ -76,6 +76,14 @@ type Device struct {
 	ShutdownCron string `json:",omitempty"`
 	Ports        []int  `json:",omitempty"` // service ports shown open or closed on the card
 	URL          string `json:",omitempty"` // the device's web page, linked from its name
+	Agent        string `json:",omitempty"` // Agent.ID that reaches the device's network; empty = this server does
+}
+
+// Agent is a box on a remote network that reaches its devices for this server: see agent.go.
+type Agent struct {
+	ID, Name  string
+	TokenHash string // sha256 of its secret token
+	Created   time.Time
 }
 
 type Event struct {
@@ -93,6 +101,7 @@ type Data struct {
 	Log       []Event
 	Mail      Mail
 	Providers []Provider `json:",omitempty"`
+	Agents    []Agent    `json:",omitempty"`
 }
 
 // status is what the poller saw; it lives only in memory.
@@ -112,10 +121,11 @@ type store struct {
 	signer ssh.Signer
 	Data
 	status map[string]status
+	online map[string]agentOnline // connected agents by ID
 }
 
 func openStore(path string) (*store, error) {
-	s := &store{path: path, status: map[string]status{}}
+	s := &store{path: path, status: map[string]status{}, online: map[string]agentOnline{}}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):

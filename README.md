@@ -9,6 +9,7 @@ It's one Go binary (~10 MB) with no database, built with htmx and Alpine.js.
 - **Network scan**: finds machines and their MACs on the local networks. Adding one takes a click
 - **Schedules**: a standard cron expression per device for waking and for shutting down
 - **Users**: admins manage everything; users can only wake and shut down, and can be limited to some devices (Settings → Users). Two-factor (TOTP), sign-in with OpenID Connect or OAuth 2.0 providers (set up under Settings, linked per user under Account) and an activity log are built in
+- **Two ways to run**: on the same LAN as your machines (the default), or anywhere (a VPS, behind a reverse proxy) with a ~$5 ESP32 **agent** on the LAN. You choose per device; one server can do both
 - **Email**: set up your SMTP server under **Settings → Email**. Users with an email address (under **Account**) can reset a forgotten password by email and are told when their password changes. Admins can get an email for failed actions, or for all activity
 
 ## Run
@@ -42,6 +43,22 @@ echo 'a new long password' | docker compose run --rm -T wakeuplan -data /data/wa
 ```
 
 - **API**: tokens (under **Account**) let scripts and Home Assistant list, wake, shut down, restart and suspend devices
+
+## Remote networks: the ESP32 agent
+
+Optional. If the server isn't on the same LAN as a device, put an ESP32 (ESP32, -C3 or -S3) on that LAN as an agent.
+It dials out to the server over a WebSocket (`wss://your-host/agent`), so you open no ports at home. It sends the magic packets,
+checks the ports, scans its /24 and relays the SSH connection; the SSH key stays on the server.
+
+1. **Settings → Agents → Add agent**, and copy the link it shows once.
+2. Flash the firmware from the [install page](https://aufabdulnafea.github.io/wakeuplan/docs/agent/) in Chrome or Edge (it also sets the Wi-Fi),
+   or build it yourself: `cd esp32 && pio run -e esp32c3 -t upload`.
+3. Open the agent's page (**Visit device**) and paste the link. It shows as **Online** in Settings.
+4. In a device's settings, set **Reached through** to the agent. On **Scan**, pick its network.
+
+Devices left on **This server** work as before. No Chrome? Without Wi-Fi set, the agent opens a hotspot `WakeUpLan-XXXX`
+for 15 minutes (password on the serial log) with the same setup page at http://192.168.4.1. Hold **BOOT** for 5 s to reset it.
+Behind nginx, pass `Upgrade`/`Connection` headers and set `proxy_read_timeout 1h` for `/agent`; Caddy and Cloudflare need nothing.
 
 ## Shutdown setup (Linux target)
 

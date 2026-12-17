@@ -42,6 +42,7 @@ type server struct {
 	scanDone chan struct{} // closed when the running scan ends; nil while none runs
 	scanRes  []found       // the last finished scan, kept so leaving the page loses nothing
 	scanAt   time.Time
+	scanAg   string // the agent that ran the last scan; empty = this server
 }
 
 type page struct {
@@ -65,7 +66,34 @@ type page struct {
 	Providers []Provider // sign-in providers, without secrets: see providers
 	AppURL    string     // settings: a guess at the app's address, only as a placeholder
 	Devs      []Device   // settings: to choose a user's devices
-	NewToken  string     // account: a new API token, shown once
+	NewToken  string     // account: a new API token, shown once; settings: a new agent's link
+	Agents    []agentView
+	ScanAgent string // scan: which network was scanned; device form: the agents to choose from are in Agents
+}
+
+type agentView struct {
+	Agent
+	Online bool
+	agentOnline
+	Devices int // how many devices use it
+}
+
+// agents lists the agents, each with whether it is connected.
+func (s *server) agents() []agentView {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	var out []agentView
+	for _, a := range s.st.Agents {
+		o, on := s.st.online[a.ID]
+		n := 0
+		for _, d := range s.st.Devices {
+			if d.Agent == a.ID {
+				n++
+			}
+		}
+		out = append(out, agentView{Agent: a, Online: on, agentOnline: o, Devices: n})
+	}
+	return out
 }
 
 type card struct {
@@ -168,6 +196,7 @@ func newServer(st *store, trustProxy bool, setupCode string) http.Handler {
 		static.ServeHTTP(w, r)
 	})
 	mux.Handle("GET /ui/", tessera.Static())
+	mux.HandleFunc("GET /agent", s.agentWS)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	// CSP and security headers, and rejects cross-site form posts (CSRF) by Sec-Fetch-Site/Origin.
 	return tessera.Secure(limitBody(mux))
@@ -300,7 +329,7 @@ func (s *server) action(w http.ResponseWriter, r *http.Request, u *User) {
 }
 
 func (s *server) deviceForm(w http.ResponseWriter, r *http.Request, u *User) {
-	p := page{User: u, New: true}
+	p := page{User: u, New: true, Agents: s.agents()}
 	if id := r.PathValue("id"); id != "" {
 		d, ok := s.st.device(id)
 		if !ok {
@@ -310,7 +339,7 @@ func (s *server) deviceForm(w http.ResponseWriter, r *http.Request, u *User) {
 		p.Dev, p.New = d, false
 	} else { // prefilled from a scan result
 		q := r.URL.Query()
-		p.Dev = Device{Name: q.Get("name"), IP: q.Get("ip"), MAC: q.Get("mac")}
+		p.Dev = Device{Name: q.Get("name"), IP: q.Get("ip"), MAC: q.Get("mac"), Agent: q.Get("agent")}
 	}
 	s.render(w, r, http.StatusOK, "deviceform", p)
 }
@@ -342,7 +371,7 @@ func (s *server) saveDevice(w http.ResponseWriter, r *http.Request, u *User) {
 		IP: strings.TrimSpace(r.FormValue("ip")), Broadcast: strings.TrimSpace(r.FormValue("broadcast")),
 		SSHUser: strings.TrimSpace(r.FormValue("ssh_user")), ShutdownCmd: strings.TrimSpace(r.FormValue("shutdown_cmd")),
 		RebootCmd: strings.TrimSpace(r.FormValue("reboot_cmd")), SleepCmd: strings.TrimSpace(r.FormValue("sleep_cmd")),
-		URL:      strings.TrimSpace(r.FormValue("url")),
+		URL: strings.TrimSpace(r.FormValue("url")), Agent: r.FormValue("agent"),
 		WakeCron: strings.Join(strings.Fields(r.FormValue("wake_cron")), " "), ShutdownCron: strings.Join(strings.Fields(r.FormValue("shutdown_cron")), " "),
 	}
 	var err error
@@ -355,6 +384,9 @@ func (s *server) saveDevice(w http.ResponseWriter, r *http.Request, u *User) {
 	}
 	if err = validate(&d, r.FormValue("ssh_port")); err == nil {
 		err = s.st.edit(func() error {
+			if d.Agent != "" && !slices.ContainsFunc(s.st.Agents, func(a Agent) bool { return a.ID == d.Agent }) {
+				return errors.New("That agent was deleted. Choose another network.")
+			}
 			if d.ID == "" {
 				d.ID = newToken()[:12]
 				s.st.Devices = append(s.st.Devices, d)
@@ -365,7 +397,7 @@ func (s *server) saveDevice(w http.ResponseWriter, r *http.Request, u *User) {
 				return errors.New("That device was deleted.")
 			}
 			old := s.st.Devices[i]
-			if old.IP == d.IP && old.SSHPort == d.SSHPort && r.FormValue("forget_key") == "" {
+			if old.IP == d.IP && old.SSHPort == d.SSHPort && old.Agent == d.Agent && r.FormValue("forget_key") == "" {
 				d.HostKey = old.HostKey // keep the pinned SSH host key unless the address changed
 			}
 			s.st.Devices[i] = d
@@ -374,7 +406,7 @@ func (s *server) saveDevice(w http.ResponseWriter, r *http.Request, u *User) {
 	}
 	if err != nil {
 		w.Header().Set("HX-Retarget", "#modal-body")
-		s.render(w, r, http.StatusUnprocessableEntity, "deviceform", page{User: u, Dev: d, New: id == "", Error: err.Error()})
+		s.render(w, r, http.StatusUnprocessableEntity, "deviceform", page{User: u, Dev: d, New: id == "", Error: err.Error(), Agents: s.agents()})
 		return
 	}
 	s.st.logEvent(u.Name, "Saved device "+d.Name, false)
@@ -447,16 +479,32 @@ func webURL(v string) bool {
 // scan starts a scan unless one is running (?join only waits for a running one) and answers with the
 // results. The scan runs on without the request, so leaving the page doesn't cancel it.
 func (s *server) scan(w http.ResponseWriter, r *http.Request, u *User) {
+	ag := r.FormValue("agent")
+	var a *agentConn
+	if ag != "" {
+		if a = s.st.agent(ag); a == nil {
+			toast(w, "That agent is offline, so it can't scan its network.", false)
+			return
+		}
+	}
 	s.scanMu.Lock()
 	if s.scanDone == nil && !r.URL.Query().Has("join") {
 		done := make(chan struct{})
 		s.scanDone = done
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-			res := scan(ctx)
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			var res []found
+			if a != nil {
+				var err error
+				if res, err = a.scan(ctx); err != nil {
+					log.Printf("agent scan: %v", err)
+				}
+			} else {
+				res = scan(ctx)
+			}
 			cancel()
 			s.scanMu.Lock()
-			s.scanRes, s.scanAt, s.scanDone = res, time.Now(), nil
+			s.scanRes, s.scanAt, s.scanAg, s.scanDone = res, time.Now(), ag, nil
 			s.scanMu.Unlock()
 			close(done)
 		}()
@@ -476,11 +524,15 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request, u *User) {
 // scanPage holds the last scan's results, each marked with the saved device it matches.
 func (s *server) scanPage(u *User) page {
 	s.scanMu.Lock()
-	p := page{User: u, Found: slices.Clone(s.scanRes), ScannedAt: s.scanAt, Scanning: s.scanDone != nil}
+	p := page{User: u, Found: slices.Clone(s.scanRes), ScannedAt: s.scanAt, Scanning: s.scanDone != nil, ScanAgent: s.scanAg}
 	s.scanMu.Unlock()
+	p.Agents = s.agents()
 	s.st.mu.Lock()
 	for i := range p.Found {
 		for _, d := range s.st.Devices {
+			if d.Agent != p.ScanAgent { // the same address on another network is another machine
+				continue
+			}
 			if d.IP == p.Found[i].IP || p.Found[i].MAC != "" && strings.EqualFold(d.MAC, p.Found[i].MAC) {
 				p.Found[i].Known = d.Name
 			}
@@ -565,6 +617,38 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 				return nil
 			})
 			p.Flash = "Saved which devices " + name + " can use."
+		case "agent-add":
+			name = strings.TrimSpace(r.FormValue("aname"))
+			err = errors.New("Give the agent a name of up to 64 characters, like Home or Office.")
+			if name != "" && len(name) <= 64 {
+				secret := newToken()
+				err = s.st.edit(func() error {
+					s.st.Agents = append(s.st.Agents, Agent{ID: newToken()[:12], Name: name, TokenHash: hashToken(secret), Created: time.Now()})
+					return nil
+				})
+				if err == nil {
+					p.NewToken = s.baseURL(r) + "/agent#" + secret
+				}
+			}
+			p.Flash = "Added agent " + name + ". Copy its link now: it isn't shown again."
+		case "agent-delete":
+			id := r.FormValue("id")
+			err = s.st.edit(func() error {
+				if slices.ContainsFunc(s.st.Devices, func(d Device) bool { return d.Agent == id }) {
+					return errors.New("Devices still use that agent. Move them to another network first.")
+				}
+				i := slices.IndexFunc(s.st.Agents, func(a Agent) bool { return a.ID == id })
+				if i < 0 {
+					return errors.New("That agent is already gone.")
+				}
+				name = s.st.Agents[i].Name
+				s.st.Agents = slices.Delete(s.st.Agents, i, i+1)
+				return nil
+			})
+			if err == nil {
+				s.st.kickAgent(id)
+			}
+			p.Flash = "Deleted agent " + name + ". Its token no longer works."
 		case "reset-2fa":
 			err = s.st.editUser(name, func(x *User) error { x.TOTP, x.TOTPStep, x.Recovery, x.Sessions = "", 0, nil, nil; x.Gen++; return nil })
 			p.Flash = "Two-factor authentication is off for " + name + ". They can turn it on again under Account."
@@ -575,7 +659,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 		} else {
 			s.st.logEvent(u.Name, map[string]string{"add": "Added user ", "delete": "Deleted user ", "reset-2fa": "Reset two-factor for ", "access": "Changed device access for ",
 				"mail": "Changed the email settings", "mail-test": "Changed the email settings",
-				"provider": "Saved sign-in provider ", "provider-delete": "Deleted sign-in provider "}[r.FormValue("action")]+name, false)
+				"provider": "Saved sign-in provider ", "provider-delete": "Deleted sign-in provider ", "agent-add": "Added agent ", "agent-delete": "Deleted agent "}[r.FormValue("action")]+name, false)
 		}
 	}
 	s.st.mu.Lock()
@@ -586,6 +670,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, u *User) {
 	slices.Reverse(p.Log)
 	p.Mail = s.pubMail()
 	p.Providers = s.providers()
+	p.Agents = s.agents()
 	p.AppURL = s.baseURL(r)
 	p.PubKey = keyLine(s.st.signer.PublicKey())
 	s.render(w, r, http.StatusOK, "settings", p)

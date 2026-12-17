@@ -44,6 +44,7 @@ var sections = []section{
 		{"devices", "Devices & Wake-on-LAN", "Add machines, wake them, and watch their status and services live."},
 		{"shutdown", "Shutdown over SSH", "Power off, restart or suspend a machine with a key that can do nothing else."},
 		{"scan", "Network scan", "Find the machines on your LAN and add one with a click."},
+		{"agent", "Remote networks (ESP32 agent)", "Run the server anywhere, even behind a reverse proxy, with a $5 ESP32 on the LAN."},
 		{"schedules", "Schedules", "Wake and shut down devices on a cron schedule."},
 		{"users", "Users & 2FA", "Admins, users, per-device access, two-factor and sessions."},
 		{"providers", "Sign-in providers", "Log in with OpenID Connect or OAuth 2.0 providers such as Google or GitHub."},

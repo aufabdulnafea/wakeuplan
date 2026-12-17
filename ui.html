@@ -170,6 +170,10 @@
 {{define "deviceform"}}<form class="stack" {{if .New}}hx-post="/devices"{{else}}hx-post="/devices/{{.Dev.ID}}"{{end}} hx-target="#modal-body">
   <div class="modalhead"><div><h2>{{if .New}}Add device{{else}}Edit {{.Dev.Name}}{{end}}</h2><p class="muted">{{if .New}}Wake it over the network and manage it from its card.{{else}}Changes apply as soon as you save.{{end}}</p></div><button type="button" class="btn ghost icon" data-close aria-label="Close">{{icon "x"}}</button></div>
   {{template "msgs" .}}
+  {{if .Agents}}<label>Reached through <select name="agent">
+    <option value="">This server (it's on the device's network)</option>
+    {{range .Agents}}<option value="{{.ID}}"{{if eq .ID $.Dev.Agent}} selected{{end}}>Agent {{.Name}}{{if not .Online}} (offline){{end}}</option>{{end}}
+  </select><span class="hint">Pick an agent when the device is on another network than this server. Wake, status, scan and SSH then go through it.</span></label>{{end}}
   <div class="cols">
     <label>Name <input name="name" value="{{.Dev.Name}}" maxlength="64" required placeholder="Gaming PC" autofocus></label>
     <label>IP address <input name="ip" value="{{.Dev.IP}}" class="mono" required placeholder="192.168.1.20"></label>
@@ -229,7 +233,11 @@
       <h2 class="swap"><span class="idle">Look for devices</span><span class="busy">Scanning…</span></h2>
       <p class="muted swap"><span class="idle">Touches every address of each local network once (up to a /22). Takes a few seconds.</span><span class="busy">Knocking on every address. Results appear here as soon as it's done.</span></p>
     </div>
-    <button class="btn primary" hx-post="/scan" hx-target="#found" hx-indicator="#scanbox" hx-disabled-elt="this">{{icon "search"}}<span class="lbl swap"><span class="idle">Scan now</span><span class="busy">Scanning…</span></span></button>
+    {{if .Agents}}<select id="scanagent" name="agent" aria-label="Network to scan">
+      <option value="">This server's network</option>
+      {{range .Agents}}<option value="{{.ID}}"{{if eq .ID $.ScanAgent}} selected{{end}}{{if not .Online}} disabled{{end}}>Agent {{.Name}}{{if not .Online}} (offline){{end}}</option>{{end}}
+    </select>{{end}}
+    <button class="btn primary" hx-post="/scan" hx-include="#scanagent" hx-target="#found" hx-indicator="#scanbox" hx-disabled-elt="this">{{icon "search"}}<span class="lbl swap"><span class="idle">Scan now</span><span class="busy">Scanning…</span></span></button>
     <div class="scanbar" aria-hidden="true"></div>
   </div>
   <div id="found" data-rise{{if .Scanning}} hx-post="/scan?join" hx-trigger="load" hx-indicator="#scanbox"{{end}}>{{if and (not .Scanning) (not .ScannedAt.IsZero)}}{{template "found" .}}{{end}}</div>
@@ -244,12 +252,12 @@
       <td class="mono">{{.IP}}</td>
       <td class="mono">{{if .MAC}}{{.MAC}}{{else}}<span class="muted">unknown</span>{{end}}</td>
       <td>{{if .Name}}{{.Name}}{{else}}<span class="muted">—</span>{{end}}</td>
-      <td class="end">{{if .Known}}<span class="chip ok">Saved as {{.Known}}</span>{{else}}<button class="btn sm" hx-get="/devices/new?ip={{.IP}}&mac={{.MAC}}&name={{.Name}}" hx-target="#modal-body">Add</button>{{end}}</td>
+      <td class="end">{{if .Known}}<span class="chip ok">Saved as {{.Known}}</span>{{else}}<button class="btn sm" hx-get="/devices/new?ip={{.IP}}&mac={{.MAC}}&name={{.Name}}&agent={{$.ScanAgent}}" hx-target="#modal-body">Add</button>{{end}}</td>
     </tr>{{end}}</tbody>
   </table>
 </div>
 <p class="hint">Found {{len .Found}} {{ago .ScannedAt}}. A MAC shows only for machines on the same network segment as this server.</p>
-{{else}}<div class="empty card"><h2>Nothing found</h2><p class="hint">Scanned {{ago .ScannedAt}}.</p><p class="muted">Run WakeUpLan on the same network as your machines (in Docker: <code>network_mode: host</code>).</p></div>{{end}}{{end}}
+{{else}}<div class="empty card"><h2>Nothing found</h2><p class="hint">Scanned {{ago .ScannedAt}}.</p><p class="muted">Run WakeUpLan on the same network as your machines (in Docker: <code>network_mode: host</code>), or add an agent on that network under <a href="/settings">Settings</a>.</p></div>{{end}}{{end}}
 
 {{define "settings"}}{{template "head" .}}{{template "topbar" .}}
 <main class="wrap">
@@ -280,6 +288,30 @@
         <details class="more"><summary>Without NetworkManager, or on Windows</summary>{{template "copyfield" "sudo ethtool -s eth0 wol g"}}<p class="hint">Replace <code>eth0</code> with the wired interface from <code>ip link</code>. This lasts until the next reboot. On Windows, open the network adapter in Device Manager and, under Power Management, tick <b>Allow this device to wake the computer</b> and <b>Only allow a magic packet</b>. Some computers also need Wake-on-LAN turned on in the BIOS.</p></details>
       </li>
     </ol>
+  </section>
+
+  <section class="card pad split">
+    <div class="sechead"><h2>Agents</h2><p class="muted">Optional. An agent is a small ESP32 on another network that reaches its devices for this server, so WakeUpLan can run anywhere, even behind a reverse proxy. Devices without an agent are reached by this server directly.</p></div>
+    <div class="stack">
+      {{if .Agents}}<ul class="sessions">{{range .Agents}}<li>
+        <div class="grow"><b>{{.Name}}</b> {{if .Online}}<span class="chip ok">Online</span>{{else}}<span class="chip">Offline</span>{{end}}
+          <div class="hint">{{if .Online}}On {{.Net}}, connected {{ago .Since}}{{if .Ver}} · firmware {{.Ver}}{{end}} · {{end}}{{.Devices}} device{{if ne .Devices 1}}s{{end}}</div></div>
+        <form method="post" action="/settings" class="confirm" x-data="confirm" x-on:click.outside="close()"><input type="hidden" name="id" value="{{.ID}}"><button type="button" class="btn sm ghost danger-text" x-show="!open" x-on:click="toggle()">Delete</button><button class="btn sm danger" name="action" value="agent-delete" x-show="open" x-cloak>Delete {{.Name}}</button></form>
+      </li>{{end}}</ul>{{end}}
+      <form method="post" action="/settings" class="row">
+        <input type="hidden" name="action" value="agent-add">
+        <label class="grow"><span class="sr">Agent name</span><input name="aname" maxlength="64" required placeholder="Agent name, like Home or Office" autocomplete="off"></label>
+        <button class="btn primary">Add agent</button>
+      </form>
+      <p class="hint">Flash the agent from the <a href="https://aufabdulnafea.github.io/wakeuplan/docs/agent/" target="_blank" rel="noopener noreferrer">install page</a> with Chrome or Edge, then paste the agent's link into its setup page. Behind nginx, pass the <code>Upgrade</code> and <code>Connection</code> headers for <code>/agent</code>.</p>
+    </div>
+    {{if .NewToken}}<dialog class="sheet" data-open data-lock aria-labelledby="agent-h">
+      <div class="stack">
+        <div class="modalhead"><div><h2 id="agent-h">Copy the agent's link</h2><p class="muted">It isn't shown again. Paste it into the agent's setup page. Anyone with it can act as this agent, so keep it private.</p></div></div>
+        {{template "copyfield" .NewToken}}
+        <div class="actions"><a class="btn primary" href="/settings">I copied it</a></div>
+      </div>
+    </dialog>{{end}}
   </section>
 
   <section class="card pad split">

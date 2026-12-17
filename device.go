@@ -174,7 +174,8 @@ func openPorts(ctx context.Context, host string, ports []int, timeout time.Durat
 
 // runSSH runs cmd on the device over SSH with this app's key. The host key is
 // pinned on first use; a changed key is refused until an admin clears it.
-func runSSH(d Device, cmd string, signer ssh.Signer, pin func(key string)) error {
+// dial opens the TCP connection: directly, or through the device's agent.
+func runSSH(d Device, cmd string, signer ssh.Signer, pin func(key string), dial func(addr string) (net.Conn, error)) error {
 	cfg := &ssh.ClientConfig{
 		User:    d.SSHUser,
 		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
@@ -191,10 +192,19 @@ func runSSH(d Device, cmd string, signer ssh.Signer, pin func(key string)) error
 			return nil
 		},
 	}
-	c, err := ssh.Dial("tcp", net.JoinHostPort(d.IP, strconv.Itoa(cmp(d.SSHPort, 22))), cfg)
+	addr := net.JoinHostPort(d.IP, strconv.Itoa(cmp(d.SSHPort, 22)))
+	nc, err := dial(addr)
 	if err != nil {
 		return err
 	}
+	nc.SetDeadline(time.Now().Add(cfg.Timeout)) // the handshake's; cleared below
+	cc, chans, reqs, err := ssh.NewClientConn(nc, addr, cfg)
+	if err != nil {
+		nc.Close()
+		return err
+	}
+	nc.SetDeadline(time.Time{})
+	c := ssh.NewClient(cc, chans, reqs)
 	defer c.Close()
 	sess, err := c.NewSession()
 	if err != nil {
@@ -344,15 +354,26 @@ func (s *store) pollStatus(ctx context.Context) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				ok := alive(ctx, d.IP, probePorts, 1500*time.Millisecond)
+				var ok bool
 				var open []int
-				if ok && len(d.Ports) > 0 {
-					open = openPorts(ctx, d.IP, d.Ports, 1500*time.Millisecond)
+				a, err := s.lan(d)
+				if a != nil {
+					ok, open, err = a.probe(ctx, d.IP, probePorts, d.Ports)
+				} else if err == nil {
+					ok = alive(ctx, d.IP, probePorts, 1500*time.Millisecond)
+					if ok && len(d.Ports) > 0 {
+						open = openPorts(ctx, d.IP, d.Ports, 1500*time.Millisecond)
+					}
 				}
 				now := time.Now()
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				st := s.status[d.ID]
+				if err != nil { // the agent is offline: we can't tell, so say so instead of "down"
+					st.Known, st.Up, st.Open, st.Misses = false, false, nil, 0
+					s.status[d.ID] = st
+					return
+				}
 				if ok {
 					st.Up, st.Misses, st.Seen, st.Open = true, 0, now, open
 				} else if st.Misses++; st.Misses >= 2 || !st.Known {
@@ -413,7 +434,12 @@ func (s *store) doWake(d Device, who string) error {
 	if busy, ok := s.claim(d.ID, "wake"); !ok {
 		return errBusy(busy)
 	}
-	err := wake(d)
+	a, err := s.lan(d)
+	if a != nil {
+		err = a.wake(d)
+	} else if err == nil {
+		err = wake(d)
+	}
 	if err != nil {
 		s.setPending(d.ID, "", 0)
 		s.logEvent(who, fmt.Sprintf("Couldn't wake %s: %v", d.Name, err), true)
@@ -432,16 +458,23 @@ func (s *store) doPower(d Device, who, verb string) error {
 	if busy, ok := s.claim(d.ID, verb); !ok {
 		return errBusy(busy)
 	}
-	err := runSSH(d, powerCmd(d, verb), s.signer, func(key string) {
-		s.edit(func() error {
-			for i := range s.Devices {
-				if s.Devices[i].ID == d.ID && s.Devices[i].HostKey == "" {
-					s.Devices[i].HostKey = key
+	dial := func(addr string) (net.Conn, error) { return net.DialTimeout("tcp", addr, 8*time.Second) }
+	a, err := s.lan(d)
+	if a != nil {
+		dial = a.dial
+	}
+	if err == nil {
+		err = runSSH(d, powerCmd(d, verb), s.signer, func(key string) {
+			s.edit(func() error {
+				for i := range s.Devices {
+					if s.Devices[i].ID == d.ID && s.Devices[i].HostKey == "" {
+						s.Devices[i].HostKey = key
+					}
 				}
-			}
-			return nil
-		})
-	})
+				return nil
+			})
+		}, dial)
+	}
 	words := powerWords[verb]
 	if err != nil {
 		s.setPending(d.ID, "", 0)

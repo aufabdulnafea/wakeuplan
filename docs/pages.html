@@ -114,6 +114,44 @@ docker compose logs wakeuplan | grep "setup code"`}}
 {{template "note" "A machine that is already off may not appear. Scan while it's on, add it, then you can wake it any time."}}
 {{end}}
 
+{{define "doc/agent"}}
+<p>WakeUpLan normally runs <b>on the same network</b> as your machines: magic packets, status checks and the scan only work there. That stays the default, and needs nothing below.</p>
+<p>If you'd rather run the server somewhere else, such as a VPS or behind Caddy, nginx or Cloudflare, put a small <b>agent</b> on the LAN instead. It's an ESP32 board (about $5) that dials out to the server over a secure WebSocket, so you open no ports at home. You choose per device: each device is reached either by the server itself or by one of your agents, and one server can do both.</p>
+<p>The agent only sends magic packets, checks ports, scans its /24 network and relays one TCP connection for SSH. Shutdowns still run on the server with its own key and pinned host key: no key ever goes onto the ESP32.</p>
+<h2 id="install">Install an agent</h2>
+<ol class="steps">
+  <li><b>Add the agent in WakeUpLan.</b> Under <b>Settings → Agents</b>, give it a name and copy the link it shows. It looks like <code>https://wakeuplan.example.com/agent#…</code> and is shown once.</li>
+  <li><b>Flash it.</b> Plug the ESP32 in by USB and press the button below in Chrome or Edge on a computer. It installs the firmware and asks for your Wi-Fi.
+    <p><script type="module" src="https://unpkg.com/esp-web-tools@10.1.1/dist/web/install-button.js?module"></script><esp-web-install-button manifest="/firmware/manifest.json"></esp-web-install-button></p></li>
+  <li><b>Paste the link.</b> After Wi-Fi connects, choose <b>Visit device</b>. On the agent's setup page, paste the link and save. Within seconds the agent shows as <b>Online</b> in Settings.</li>
+  <li><b>Use it.</b> In a device's settings, set <b>Reached through</b> to the agent. On <b>Scan</b>, pick the agent's network.</li>
+</ol>
+{{template "note" "No Chrome? Power the board up without Wi-Fi set: it opens a hotspot named WakeUpLan-XXXX. Its password is printed on the serial log at 115200 baud. Join it, open http://192.168.4.1 and enter both your Wi-Fi and the agent link there. The hotspot turns off after 15 minutes."}}
+<h2 id="build">Build it yourself</h2>
+<p>The firmware is in <code>esp32/</code> (Arduino on PlatformIO), for the ESP32, ESP32-C3 and ESP32-S3.</p>
+{{template "code" `cd esp32
+pio run -e esp32c3 -t upload
+pio device monitor`}}
+<h2 id="proxy">Reverse proxy</h2>
+<p>Caddy and Cloudflare pass WebSockets as they are. nginx needs the upgrade headers and a long read timeout for <code>/agent</code>:</p>
+{{template "code" `location /agent {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 1h;
+}`}}
+<h2 id="security">Security</h2>
+<ul>
+  <li>Each agent has its own random token. The server keeps only its hash; deleting the agent in Settings revokes it at once.</li>
+  <li>Over https, the agent checks the server's certificate against the standard CA bundle, so Let's Encrypt works. There is no "insecure" switch.</li>
+  <li>Hold the board's <b>BOOT</b> button for 5 seconds to erase its Wi-Fi and link and start setup again.</li>
+  <li>The setup page is only served while the agent has no link, and the hotspot only while it has no Wi-Fi.</li>
+</ul>
+{{template "note" "Wired boards such as the WT32-ETH01 wake machines more reliably than Wi-Fi, since some access points drop broadcast packets. The firmware supports Wi-Fi only for now."}}
+{{end}}
+
 {{define "doc/schedules"}}
 <p>Each device can have one schedule for waking and one for shutting down. Both use standard cron syntax, in the server's time zone (<code>TZ</code>).</p>
 {{template "code" `┌───────────── minute (0–59)
